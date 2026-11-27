@@ -26,6 +26,21 @@ test('the permit type goes in the URL as JSON, quotes included', async () => {
   assert.equal(buildRequest(request).url, '/ui/permit/application/list?permitType=%22PICNIC%22')
 })
 
+test('limits are asked for with the quoted permit type and a plain date', async () => {
+  const { api, requests } = recorder({ picnic: { maxDriveMinutes: 90 } })
+  await api.getLimits(null)
+  await api.getLimits('2027-01-10')
+  assert.deepEqual(requests.map((request) => buildRequest(request).url), [
+    '/ui/permit/limits?permitType=%22PICNIC%22',
+    '/ui/permit/limits?permitType=%22PICNIC%22&travelDate=2027-01-10',
+  ])
+})
+
+test('an answer without picnic limits is an error, not an empty set of limits', async () => {
+  const { api } = recorder({})
+  await assert.rejects(api.getLimits(null), ApiError)
+})
+
 test('inside a JSON body the permit type is a plain string', async () => {
   const { api, requests } = recorder()
   await api.uploadDocument('abc', {

@@ -16,7 +16,7 @@ export function PageHeading({ title, eyebrow }: PageHeadingProps) {
   }, [title])
 
   return (
-    <header className="mb-5">
+    <header className="mb-4">
       {eyebrow !== undefined && <p className="text-sm font-medium text-slate-600">{eyebrow}</p>}
       <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold outline-none">
         {title}

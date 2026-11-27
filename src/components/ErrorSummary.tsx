@@ -2,20 +2,19 @@ import { useEffect, useRef } from 'react'
 import type { FieldError } from '../domain/form.ts'
 import { focusField } from './fieldId.ts'
 
-/** Lists what is missing and takes the keyboard there. Receives focus when it changes. */
-export function ErrorSummary({ errors }: { errors: FieldError[] }) {
+interface ErrorSummaryProps {
+  errors: FieldError[]
+  /** Raised on each blocked attempt, which is the only time the summary takes focus. */
+  attempt: number
+}
+
+/** Lists what stands in the way and takes the keyboard there. */
+export function ErrorSummary({ errors, attempt }: ErrorSummaryProps) {
   const box = useRef<HTMLDivElement>(null)
-  const signature = errors.map((error) => error.field).join()
-  const previous = useRef('')
 
   useEffect(() => {
-    // Only a new problem moves focus; fixing a field must not pull the cursor away.
-    const known = new Set(previous.current.split(','))
-    if (signature !== '' && signature.split(',').some((field) => !known.has(field))) {
-      box.current?.focus()
-    }
-    previous.current = signature
-  }, [signature])
+    if (attempt > 0) box.current?.focus()
+  }, [attempt])
 
   if (errors.length === 0) return null
   return (

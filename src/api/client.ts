@@ -7,6 +7,8 @@ export interface ApiRequest {
   path: string
   /** Fixed-value URL parameters. This platform reads them as JSON, quotes included. */
   enumQuery?: Record<string, string>
+  /** Free-form URL parameters, such as dates, which are sent as they are. */
+  query?: Record<string, string>
   body?: object
   token?: string
 }
@@ -24,8 +26,14 @@ export class ApiError extends Error {
 }
 
 export function buildRequest(request: ApiRequest): { url: string; init: RequestInit } {
-  const query = Object.entries(request.enumQuery ?? {})
-    .map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(JSON.stringify(value))}`)
+  const parameters: [string, string][] = [
+    ...Object.entries(request.enumQuery ?? {}).map(
+      ([name, value]): [string, string] => [name, JSON.stringify(value)],
+    ),
+    ...Object.entries(request.query ?? {}),
+  ]
+  const query = parameters
+    .map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`)
     .join('&')
 
   const headers: Record<string, string> = {}

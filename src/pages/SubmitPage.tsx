@@ -3,13 +3,16 @@ import { Link, Navigate, useNavigate } from 'react-router'
 import { messageOf } from '../api/client.ts'
 import type { Application, RuleFailure } from '../api/types.ts'
 import { useSession } from '../auth/sessionContext.ts'
+import { ActionBar } from '../components/ActionBar.tsx'
 import { Alert } from '../components/Alert.tsx'
+import { Card } from '../components/Card.tsx'
 import { ErrorSummary } from '../components/ErrorSummary.tsx'
 import { CheckboxField, TextField } from '../components/fields.tsx'
 import { PageHeading } from '../components/PageHeading.tsx'
 import { ResourceView } from '../components/ResourceView.tsx'
 import { useApplication } from '../components/useApplication.ts'
 import type { FieldError } from '../domain/form.ts'
+import { readableMessage } from '../domain/serverRules.ts'
 
 // Pilot draft wording: the API defines three consents but supplies no text for them.
 const DECLARATIONS = {
@@ -38,7 +41,7 @@ function RuleFailures({ failures }: { failures: RuleFailure[] }) {
       <ul className="mt-2 list-disc space-y-1 pl-5">
         {failures.map((failure) => (
           <li key={`${failure.code} ${failure.message}`}>
-            {failure.message}
+            {readableMessage(failure)}
             {failure.clause !== 'FORM' && <span className="text-sm"> (SOP {failure.clause})</span>}
           </li>
         ))}
@@ -61,6 +64,7 @@ function SubmitForm({ application }: { application: Application }) {
   const [applicantOtp, setApplicantOtp] = useState('')
   const [ownerOtp, setOwnerOtp] = useState('')
   const [errors, setErrors] = useState<FieldError[]>([])
+  const [attempt, setAttempt] = useState(0)
   const [serverError, setServerError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -104,7 +108,10 @@ function SubmitForm({ application }: { application: Application }) {
     ]
     setErrors(problems)
     setServerError(null)
-    if (problems.length > 0) return
+    if (problems.length > 0) {
+      setAttempt((count) => count + 1)
+      return
+    }
 
     setBusy(true)
     try {
@@ -122,27 +129,29 @@ function SubmitForm({ application }: { application: Application }) {
 
   const backToDraft = (
     <Link className="btn btn-secondary" to={`/applications/${applicationId}/edit`}>
-      Back to the application
+      Back<span className="sr-only"> to the application</span>
     </Link>
   )
 
   if (!otpSent) {
     return (
       <>
-        <p>
-          The application is checked first. If it passes, one OTP goes to your mobile and another to
-          the vehicle owner's mobile
-          {ownerEnding === undefined ? '' : ` ending ${ownerEnding}`}. Have the owner ready to share
-          theirs.
-        </p>
+        <Card title="How submitting works">
+          <p>
+            The application is checked first. If it passes, one OTP goes to your mobile and another
+            to the vehicle owner's mobile
+            {ownerEnding === undefined ? '' : ` ending ${ownerEnding}`}. Have the owner ready to
+            share theirs.
+          </p>
+        </Card>
         {failures.length > 0 && <RuleFailures failures={failures} />}
         {serverError !== null && <Alert tone="error">{serverError}</Alert>}
-        <div className="actions">
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void requestOtps()}>
+        <ActionBar>
+          {backToDraft}
+          <button type="button" className="btn btn-primary action-main" disabled={busy} onClick={() => void requestOtps()}>
             {failures.length > 0 ? 'Check again and send OTPs' : 'Check application and send OTPs'}
           </button>
-          {backToDraft}
-        </div>
+        </ActionBar>
       </>
     )
   }
@@ -153,59 +162,63 @@ function SubmitForm({ application }: { application: Application }) {
         {sendCount > 1 ? 'New OTPs were sent. Earlier ones no longer work.' : 'Two OTPs were sent.'}{' '}
         They expire after 5 minutes. If you edit the application or replace a photo, request new ones.
       </Alert>
-      <ErrorSummary errors={errors} />
-      <div className="card">
-        {DECLARATION_NAMES.map((name) => (
-          <CheckboxField
-            key={name}
-            name={name}
-            label={DECLARATIONS[name]}
-            checked={accepted[name]}
-            error={errorFor(name)}
-            onChange={(checked) => {
-              setAccepted((current) => ({ ...current, [name]: checked }))
-              clearError(name)
+      <ErrorSummary errors={errors} attempt={attempt} />
+      <div className="space-y-4">
+        <Card title="Declarations">
+          {DECLARATION_NAMES.map((name) => (
+            <CheckboxField
+              key={name}
+              name={name}
+              label={DECLARATIONS[name]}
+              checked={accepted[name]}
+              error={errorFor(name)}
+              onChange={(checked) => {
+                setAccepted((current) => ({ ...current, [name]: checked }))
+                clearError(name)
+              }}
+            />
+          ))}
+        </Card>
+        <Card title="One-time passwords">
+          <TextField
+            name="applicantOtp"
+            label="Your OTP"
+            hint="Sent to the mobile number you signed in with."
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={8}
+            value={applicantOtp}
+            error={errorFor('applicantOtp')}
+            onChange={(value) => {
+              setApplicantOtp(value)
+              clearError('applicantOtp')
             }}
           />
-        ))}
-        <TextField
-          name="applicantOtp"
-          label="Your OTP"
-          hint="Sent to the mobile number you signed in with."
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          maxLength={8}
-          value={applicantOtp}
-          error={errorFor('applicantOtp')}
-          onChange={(value) => {
-            setApplicantOtp(value)
-            clearError('applicantOtp')
-          }}
-        />
-        <TextField
-          name="ownerOtp"
-          label="Vehicle owner's OTP"
-          hint={`Sent to the vehicle owner's mobile${ownerEnding === undefined ? '' : ` ending ${ownerEnding}`}.`}
-          inputMode="numeric"
-          maxLength={8}
-          value={ownerOtp}
-          error={errorFor('ownerOtp')}
-          onChange={(value) => {
-            setOwnerOtp(value)
-            clearError('ownerOtp')
-          }}
-        />
+          <TextField
+            name="ownerOtp"
+            label="Vehicle owner's OTP"
+            hint={`Sent to the vehicle owner's mobile${ownerEnding === undefined ? '' : ` ending ${ownerEnding}`}.`}
+            inputMode="numeric"
+            maxLength={8}
+            value={ownerOtp}
+            error={errorFor('ownerOtp')}
+            onChange={(value) => {
+              setOwnerOtp(value)
+              clearError('ownerOtp')
+            }}
+          />
+          <button type="button" className="link" disabled={busy} onClick={() => void requestOtps()}>
+            Send new OTPs
+          </button>
+        </Card>
       </div>
       {serverError !== null && <Alert tone="error">{serverError}</Alert>}
-      <div className="actions">
-        <button type="submit" className="btn btn-primary" disabled={busy}>
+      <ActionBar>
+        {backToDraft}
+        <button type="submit" className="btn btn-primary action-main" disabled={busy}>
           Submit application
         </button>
-        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void requestOtps()}>
-          Send new OTPs
-        </button>
-        {backToDraft}
-      </div>
+      </ActionBar>
     </form>
   )
 }

@@ -24,6 +24,19 @@ npm run dev        # http://localhost:5173, /ui proxied to the backend
 | `npm run build` | Type check, then production build into `dist/` |
 | `npm run preview` | Serve `dist/` locally with the same `/ui` proxy |
 
+## Permit rules in the form
+
+The server decides. The form also warns early, next to the field, using `GET /ui/permit/limits`:
+the earliest date and moment of departure, the latest return for the chosen date, driving-time
+bounds, the challan count, the excluded vehicle types and whether the crew takes seats. None of
+these values is written into this code, and sunset is never worked out here. If the limits cannot
+be loaded, the form says so and leaves those checks to the server. On a saved draft it also shows
+the server's `ruleFailures` on the step that can fix them.
+
+A few checks need no threshold and are in `src/domain/checks.ts`: any unpaid challan, unpaid
+above the number on record, a return too soon for the drive both ways, a disqualifying driver
+answer, and a document that runs out before the travel date.
+
 ## Settings
 
 | Name | Meaning |
@@ -93,8 +106,10 @@ and will not run under it.
 
 - **Replace the three consent texts** in `src/pages/SubmitPage.tsx` (undertaking, vehicle owner's
   self-certification, data consent). They are pilot drafts: the API supplies no wording.
-- The "Before you start" list in `src/pages/apply/RulesNotice.tsx` is a written summary of the
-  rules. The server enforces them, so update the list when they change.
-- Print the pass on paper at 100% scale, check that the QR code measures 11 cm, and scan it with
-  the checkpoint device.
+- The wording of the "Before you start" list and of the early warnings is the site's own. Their
+  numbers come from the server, but a new kind of rule needs new wording here.
+- Confirm the licence class choices in `src/domain/licence.ts` with the licensing authority.
+- Print the pass on paper, on A4 and on US Letter if both are used, at 100% scale with the
+  browser's headers and footers off. Check that the QR code measures 11 cm and scan it with the
+  checkpoint device.
 - Try photo upload on the phones citizens use, including an iPhone and a low-memory Android.

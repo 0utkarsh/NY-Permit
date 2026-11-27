@@ -24,11 +24,16 @@ function Hint({ name, hint }: { name: string; hint?: string | undefined }) {
   )
 }
 
-function FieldMessage({ name, error }: { name: string; error?: string | undefined }) {
-  return error === undefined ? null : (
-    <p id={`${fieldId(name)}-error`} className="field-error">
-      {error}
-    </p>
+/** Errors can appear while the person is still typing, so they sit in a polite live region. */
+export function FieldMessage({ name, error }: { name: string; error?: string | undefined }) {
+  return (
+    <div aria-live="polite">
+      {error !== undefined && (
+        <p id={`${fieldId(name)}-error`} className="field-error">
+          {error}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -98,15 +103,23 @@ export function TextAreaField({ name, label, hint, error, value, maxLength, onCh
   )
 }
 
-type SelectProps<T extends string> = FieldProps & {
-  value: T | ''
-  options: Record<T, string>
-  onChange: (value: T | '') => void
+type ChoiceProps = FieldProps & {
+  value: string
+  /** A group with an empty label is listed without a heading. */
+  groups: { label: string; options: { value: string; label: string }[] }[]
+  placeholder?: string
+  disabled?: boolean
+  onChange: (value: string) => void
 }
 
-export function SelectField<T extends string>(props: SelectProps<T>) {
-  const { name, label, hint, error, value, options, onChange } = props
-  const keys = Object.keys(options) as T[]
+export function ChoiceField(props: ChoiceProps) {
+  const { name, label, hint, error, value, groups, placeholder = 'Choose one' } = props
+  const options = (list: ChoiceProps['groups'][number]['options']) =>
+    list.map((option) => (
+      <option key={option.value} value={option.value}>
+        {option.label}
+      </option>
+    ))
   return (
     <Shell name={name} label={label} hint={hint} error={error}>
       <select
@@ -114,20 +127,45 @@ export function SelectField<T extends string>(props: SelectProps<T>) {
         name={name}
         className="input"
         value={value}
+        disabled={props.disabled}
         aria-invalid={error !== undefined}
         aria-describedby={describedBy(name, hint, error)}
         onChange={(event) => {
-          onChange(keys.find((key) => key === event.target.value) ?? '')
+          props.onChange(event.target.value)
         }}
       >
-        <option value="">Choose one</option>
-        {keys.map((key) => (
-          <option key={key} value={key}>
-            {options[key]}
-          </option>
-        ))}
+        <option value="">{placeholder}</option>
+        {groups.map((group) =>
+          group.label === '' ? (
+            options(group.options)
+          ) : (
+            <optgroup key={group.label} label={group.label}>
+              {options(group.options)}
+            </optgroup>
+          ),
+        )}
       </select>
     </Shell>
+  )
+}
+
+type SelectProps<T extends string> = FieldProps & {
+  value: T | ''
+  options: Record<T, string>
+  onChange: (value: T | '') => void
+}
+
+export function SelectField<T extends string>({ value, options, onChange, ...field }: SelectProps<T>) {
+  const keys = Object.keys(options) as T[]
+  return (
+    <ChoiceField
+      {...field}
+      value={value}
+      groups={[{ label: '', options: keys.map((key) => ({ value: key, label: options[key] })) }]}
+      onChange={(next) => {
+        onChange(keys.find((key) => key === next) ?? '')
+      }}
+    />
   )
 }
 

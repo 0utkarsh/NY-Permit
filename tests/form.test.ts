@@ -34,6 +34,7 @@ function completeForm(): FormState {
       mobileNumber: '1'.repeat(10),
       licenceNo: 'FAKE 000',
       licenceClass: 'LMV',
+      licenceClassOther: '',
       licenceClassCovers: true,
       suspended: false,
       recentConviction: false,
@@ -72,7 +73,7 @@ test('an empty form preselects no declaration and no count', () => {
   assert.equal(validateStep('driver', empty).length, 9)
 })
 
-test('only completeness and readability are checked: SOP rules are left to the server', () => {
+test('filling in the request does not itself apply permit rules', () => {
   const breaksRules = completeForm()
   breaksRules.departureTime = '05:00'
   breaksRules.returnTime = '23:00'

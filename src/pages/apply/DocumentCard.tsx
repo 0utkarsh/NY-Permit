@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { messageOf } from '../../api/client.ts'
-import type { DocumentInfo, PermitDocumentType } from '../../api/types.ts'
+import type { DocumentInfo, PermitDocumentType, RuleFailure } from '../../api/types.ts'
 import { useSession } from '../../auth/sessionContext.ts'
 import { Alert } from '../../components/Alert.tsx'
 import { fieldId, focusField } from '../../components/fieldId.ts'
 import { CheckboxField, TextField } from '../../components/fields.tsx'
+import { validityProblem } from '../../domain/checks.ts'
 import { allowsLifetime, takesValidity, validityFor } from '../../domain/documents.ts'
 import { formatBytes, formatDay, formatInstant } from '../../domain/format.ts'
 import { DOCUMENT_LABELS } from '../../domain/labels.ts'
+import { messageOnCard } from '../../domain/serverRules.ts'
 import { PhotoError, preparePhoto, toBase64, type PreparedPhoto } from '../../photos/prepare.ts'
 
 interface DocumentCardProps {
@@ -15,6 +17,10 @@ interface DocumentCardProps {
   documentType: PermitDocumentType
   travelDate: string
   uploaded: DocumentInfo | undefined
+  /** What the server says is wrong with the uploaded photo. */
+  failures: RuleFailure[]
+  /** True when the uploaded photo has to be replaced before moving on. */
+  needsAttention: boolean
   /** True while any card is uploading: the server takes one change at a time. */
   locked: boolean
   onBusyChange: (busy: boolean) => void
@@ -33,7 +39,7 @@ interface Problem {
 }
 
 export function DocumentCard(props: DocumentCardProps) {
-  const { applicationId, documentType, travelDate, uploaded, locked } = props
+  const { applicationId, documentType, travelDate, uploaded, failures, needsAttention, locked } = props
   const { onBusyChange, onPendingChange, onUploaded } = props
   const { api } = useSession()
   const [chosen, setChosen] = useState<Chosen | null>(null)
@@ -41,6 +47,8 @@ export function DocumentCard(props: DocumentCardProps) {
   const [validUntil, setValidUntil] = useState(uploaded?.validUntil ?? '')
   const [lifetime, setLifetime] = useState(uploaded?.lifetime ?? false)
   const [problem, setProblem] = useState<Problem | null>(null)
+  const [replacing, setReplacing] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const latestPick = useRef(0)
 
@@ -48,6 +56,10 @@ export function DocumentCard(props: DocumentCardProps) {
   const fileField = `${documentType}.photo`
   const dateField = `${documentType}.validUntil`
   const previewUrl = chosen?.previewUrl
+  const showDate = takesValidity(documentType) && !lifetime
+  const expiry = showDate ? validityProblem(validUntil, travelDate) : null
+  // An uploaded photo that is in order stays folded away until it is to be replaced.
+  const open = uploaded === undefined || replacing || needsAttention || chosen !== null
 
   useEffect(
     () => () => {
@@ -98,6 +110,10 @@ export function DocumentCard(props: DocumentCardProps) {
       focusField(dateField)
       return
     }
+    if (validity.validUntil !== null && validityProblem(validity.validUntil, travelDate) !== null) {
+      focusField(dateField)
+      return
+    }
     onBusyChange(true)
     try {
       await api.uploadDocument(applicationId, {
@@ -110,6 +126,9 @@ export function DocumentCard(props: DocumentCardProps) {
       setChosen(null)
       clearFileInput()
       onPendingChange(documentType, false)
+      setReplacing(false)
+      // The button that was used may be gone, so focus returns to this document.
+      heading.current?.focus()
     } catch (error) {
       setProblem({
         field: 'upload',
@@ -129,9 +148,9 @@ export function DocumentCard(props: DocumentCardProps) {
     focusField(fileField)
   }
 
-  const status =
+  const details =
     uploaded === undefined
-      ? 'Not uploaded yet'
+      ? null
       : [
           `Uploaded ${formatInstant(uploaded.uploadedAt)}`,
           uploaded.lifetime ? 'valid for the lifetime of the vehicle' : null,
@@ -141,82 +160,114 @@ export function DocumentCard(props: DocumentCardProps) {
         ]
           .filter((part) => part !== null)
           .join(', ')
+  const badge =
+    uploaded === undefined
+      ? { text: 'Still to upload', tone: 'badge-neutral' }
+      : needsAttention
+        ? { text: 'Needs a new photo or date', tone: 'badge-bad' }
+        : { text: 'Uploaded', tone: 'badge-good' }
   const fileError = problem?.field === fileField ? problem.message : undefined
+  const dateError = expiry ?? (problem?.field === dateField ? problem.message : undefined)
 
   return (
-    <section className="card" aria-labelledby={`${documentType}-title`}>
-      <h2 id={`${documentType}-title`} className="font-semibold">
+    <section className={`card ${needsAttention ? 'card-bad' : ''}`} aria-labelledby={`${documentType}-title`}>
+      <h2 ref={heading} id={`${documentType}-title`} tabIndex={-1} className="card-title">
         {label}
       </h2>
-      <p className={`mb-3 text-sm ${uploaded === undefined ? 'text-slate-600' : 'font-medium text-green-800'}`}>
-        {status}
-      </p>
+      <span className={`badge mt-1 ${badge.tone}`}>{badge.text}</span>
+      {details !== null && <p className="hint mt-1">{details}</p>}
+      {failures.map((failure) => (
+        <p key={failure.message} className="field-error">
+          Server check: {messageOnCard(failure)}
+        </p>
+      ))}
 
-      <div className="field">
-        <label className="label" htmlFor={fieldId(fileField)}>
-          {uploaded === undefined ? 'Choose photo' : 'Choose a replacement photo'}
-          <span className="sr-only"> for {label}</span>
-        </label>
-        <input
-          ref={fileInput}
-          id={fieldId(fileField)}
-          type="file"
-          accept="image/jpeg,image/png"
-          className="file-input"
+      {!open && (
+        <button
+          type="button"
+          className="link"
           disabled={locked}
-          aria-invalid={fileError !== undefined}
-          aria-describedby={fileError === undefined ? undefined : `${fieldId(fileField)}-error`}
-          onChange={(event) => void pick(event.target.files?.[0])}
-        />
-        {fileError !== undefined && (
-          <p id={`${fieldId(fileField)}-error`} className="field-error" role="alert">
-            {fileError}
-          </p>
+          onClick={() => {
+            setReplacing(true)
+          }}
+        >
+          Replace photo<span className="sr-only"> for {label}</span>
+        </button>
+      )}
+
+      {/* Kept in the page while folded, so nothing chosen or typed is lost. */}
+      <div className="mt-3" hidden={!open}>
+        <div className="field">
+          <label className="label" htmlFor={fieldId(fileField)}>
+            {uploaded === undefined ? 'Choose photo' : 'Choose a replacement photo'}
+            <span className="sr-only"> for {label}</span>
+          </label>
+          <input
+            ref={fileInput}
+            id={fieldId(fileField)}
+            type="file"
+            accept="image/jpeg,image/png"
+            className="file-input"
+            disabled={locked}
+            aria-invalid={fileError !== undefined}
+            aria-describedby={fileError === undefined ? undefined : `${fieldId(fileField)}-error`}
+            onChange={(event) => void pick(event.target.files?.[0])}
+          />
+          {fileError !== undefined && (
+            <p id={`${fieldId(fileField)}-error`} className="field-error" role="alert">
+              {fileError}
+            </p>
+          )}
+        </div>
+
+        {preparing && <p role="status">Preparing the photo...</p>}
+        {chosen !== null && (
+          <figure className="mb-3">
+            <img src={chosen.previewUrl} alt={`Preview for ${label}`} className="max-h-72 max-w-full border border-slate-300" />
+            <figcaption className="hint mt-1">
+              {chosen.size.width} x {chosen.size.height} pixels, {formatBytes(chosen.blob.size)}.
+              Check that it is the right way up and the text can be read. Not uploaded yet.
+            </figcaption>
+            <button type="button" className="link" disabled={locked} onClick={discard}>
+              Discard this photo<span className="sr-only"> for {label}</span>
+            </button>
+          </figure>
         )}
+
+        {showDate && (
+          <TextField
+            name={dateField}
+            type="date"
+            label={documentType === 'DRIVING_LICENCE' ? 'Licence valid until' : 'Document valid until'}
+            hint={`It must still be valid on the travel date, ${formatDay(travelDate)}.`}
+            value={validUntil}
+            error={dateError}
+            onChange={setValidUntil}
+          />
+        )}
+        {allowsLifetime(documentType) && (
+          <CheckboxField
+            name={`${documentType}.lifetime`}
+            label="Road tax is paid for the lifetime of the vehicle"
+            checked={lifetime}
+            onChange={setLifetime}
+          />
+        )}
+        {uploaded !== undefined && takesValidity(documentType) && chosen === null && (
+          <p className="hint mb-3">To change the validity, choose the photo again and upload it.</p>
+        )}
+
+        {problem?.field === 'upload' && <Alert tone="error">{problem.message}</Alert>}
+        <button
+          type="button"
+          className={`btn w-full sm:w-auto ${chosen === null ? 'btn-secondary' : 'btn-primary'}`}
+          disabled={locked || preparing}
+          onClick={() => void upload()}
+        >
+          {uploaded === undefined ? 'Upload photo' : 'Upload replacement'}
+          <span className="sr-only"> for {label}</span>
+        </button>
       </div>
-
-      {preparing && <p role="status">Preparing the photo...</p>}
-      {chosen !== null && (
-        <figure className="mb-3">
-          <img src={chosen.previewUrl} alt={`Preview for ${label}`} className="max-h-72 max-w-full border border-slate-300" />
-          <figcaption className="hint mt-1">
-            {chosen.size.width} x {chosen.size.height} pixels, {formatBytes(chosen.blob.size)}. Check
-            that it is the right way up and the text can be read. Not uploaded yet.
-          </figcaption>
-          <button type="button" className="link" disabled={locked} onClick={discard}>
-            Discard this photo<span className="sr-only"> for {label}</span>
-          </button>
-        </figure>
-      )}
-
-      {takesValidity(documentType) && !lifetime && (
-        <TextField
-          name={dateField}
-          type="date"
-          label={documentType === 'DRIVING_LICENCE' ? 'Licence valid until' : 'Document valid until'}
-          hint={`It must still be valid on the travel date, ${formatDay(travelDate)}.`}
-          value={validUntil}
-          error={problem?.field === dateField ? problem.message : undefined}
-          onChange={setValidUntil}
-        />
-      )}
-      {allowsLifetime(documentType) && (
-        <CheckboxField
-          name={`${documentType}.lifetime`}
-          label="Road tax is paid for the lifetime of the vehicle"
-          checked={lifetime}
-          onChange={setLifetime}
-        />
-      )}
-      {uploaded !== undefined && takesValidity(documentType) && chosen === null && (
-        <p className="hint mb-3">To change the validity, choose the photo again and upload it.</p>
-      )}
-
-      {problem?.field === 'upload' && <Alert tone="error">{problem.message}</Alert>}
-      <button type="button" className="btn btn-primary" disabled={locked || preparing} onClick={() => void upload()}>
-        {uploaded === undefined ? 'Upload photo' : 'Upload replacement'}
-        <span className="sr-only"> for {label}</span>
-      </button>
     </section>
   )
 }

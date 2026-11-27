@@ -1,10 +1,9 @@
 import { QRCodeSVG } from 'qrcode.react'
-import { useCallback } from 'react'
+import { useCallback, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import type { Pass } from '../api/types.ts'
+import type { Pass, PicnicPass } from '../api/types.ts'
 import { useSession } from '../auth/sessionContext.ts'
 import { Alert } from '../components/Alert.tsx'
-import { Facts } from '../components/Facts.tsx'
 import { PageHeading } from '../components/PageHeading.tsx'
 import { ResourceView } from '../components/ResourceView.tsx'
 import { useApplicationId } from '../components/useApplication.ts'
@@ -19,6 +18,25 @@ const CHECKLIST = [
   'Wheel spanner',
   'Fire extinguisher (where available)',
 ]
+
+/** What a checkpoint reads beside the code, in this order. */
+function passFacts(trip: PicnicPass): [label: string, value: ReactNode][] {
+  const day = formatDay(trip.travelDate)
+  return [
+    ['Applicant (group leader)', trip.leaderName],
+    ['Name of driver', trip.driverName],
+    [
+      'Total passengers',
+      <>
+        {trip.passengerNames.length} <span>(driver and handyman not included)</span>
+      </>,
+    ],
+    ['Vehicle registration', trip.vehicleRegistrationNo],
+    ['Trip start date and time', `${day}, ${trip.departureTime} IST`],
+    ['Trip end date and time (planned return)', `${day}, ${trip.returnTime} IST`],
+    ['Must be home by', `${trip.returnDeadline} IST`],
+  ]
+}
 
 function PassSheet({ pass, applicationId }: { pass: Pass; applicationId: string }) {
   const trip = pass.pass.picnic
@@ -49,9 +67,12 @@ function PassSheet({ pass, applicationId }: { pass: Pass; applicationId: string 
       </div>
 
       <article className="sheet">
-        <h2 className="text-center text-xl font-bold print:text-base">
-          Picnic journey permit pass (pilot)
-        </h2>
+        <header className="text-center">
+          <h2 className="text-xl font-bold print:text-base">Picnic journey permit pass (pilot)</h2>
+          <p>
+            Reference number: <strong className="break-all">{pass.pass.referenceNo}</strong>
+          </p>
+        </header>
         <div className="qr-frame">
           {/* The margin is left to the frame so that the code itself prints 11 cm wide. */}
           <QRCodeSVG
@@ -63,25 +84,24 @@ function PassSheet({ pass, applicationId }: { pass: Pass; applicationId: string 
             title={`Permit QR code for ${pass.pass.referenceNo}`}
           />
         </div>
-        <p className="text-center text-sm">
+        <dl className="pass-facts">
+          {passFacts(trip).map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="text-center text-sm print:text-xs">
           Print at 100% scale. The QR code should measure 11 cm on each side. Keep the white space
           around it clear.
         </p>
-        <Facts
-          items={[
-            ['Reference number', pass.pass.referenceNo],
-            ['Vehicle number', trip.vehicleRegistrationNo],
-            ['Travel date', formatDay(trip.travelDate)],
-            ['Departure', `${trip.departureTime} IST`],
-            ['Return deadline: be home by', `${trip.returnDeadline} IST`],
-          ]}
-        />
 
         <section aria-labelledby="checklist-title">
           <h3 id="checklist-title" className="font-semibold">
             Check before departure
           </h3>
-          <ul className="grid gap-x-6 sm:grid-cols-2 print:grid-cols-2">
+          <ul className="grid gap-x-6 sm:grid-cols-2 print:grid-cols-[repeat(3,auto)] print:justify-between">
             {CHECKLIST.map((item) => (
               <li key={item} className="flex items-center gap-2">
                 <span aria-hidden="true" className="inline-block size-3.5 shrink-0 border border-black" />
@@ -92,12 +112,14 @@ function PassSheet({ pass, applicationId }: { pass: Pass; applicationId: string 
         </section>
 
         <section aria-labelledby="emergency-title">
-          <h3 id="emergency-title" className="font-semibold">
-            Emergency numbers
-          </h3>
-          <p className="text-lg font-bold">
-            <a href="tel:108">108</a> (ambulance) and <a href="tel:112">112</a> (emergency)
-          </p>
+          <div className="print:flex print:items-baseline print:gap-3">
+            <h3 id="emergency-title" className="font-semibold">
+              Emergency numbers
+            </h3>
+            <p className="text-lg font-bold print:text-base">
+              <a href="tel:108">108</a> (ambulance) and <a href="tel:112">112</a> (emergency)
+            </p>
+          </div>
           <p>
             The district numbers (police control room, police station, hospital and fire) come from
             the District Administration. Save them in your phone before departure.

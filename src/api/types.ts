@@ -60,6 +60,21 @@ export interface PicnicDetails {
   passengerNames: string[]
 }
 
+/** The thresholds in force now, as the server applies them. */
+export interface PicnicLimits {
+  earliestTravelDate: string
+  /** An ISO instant: departing before it gives too little notice. */
+  earliestDepartureAt: string
+  earliestDepartureTime: string
+  /** Present only when a travel date was asked about. */
+  latestReturnTime?: string | null
+  standardDriveMinutes: number
+  maxDriveMinutes: number
+  blockingChallanCount: number
+  excludedVehicleCategories: VehicleCategory[]
+  crewTakesSeats: boolean
+}
+
 export interface PermitDetails {
   picnic: PicnicDetails | null
 }
@@ -113,6 +128,8 @@ export interface Application {
   details: PermitDetails
   documents: DocumentInfo[]
   requiredDocuments: PermitDocumentType[]
+  /** For a draft, everything that currently stops submission. Otherwise empty. */
+  ruleFailures: RuleFailure[]
   decisionReason?: string | null
   decidedAt?: string | null
 }

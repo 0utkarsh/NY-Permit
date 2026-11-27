@@ -1,4 +1,4 @@
-import type { ApiRequest } from './client.ts'
+import { ApiError, type ApiRequest } from './client.ts'
 import type {
   Application,
   ApplicationListItem,
@@ -6,6 +6,7 @@ import type {
   Pass,
   PermitType,
   PicnicDetails,
+  PicnicLimits,
   SubmitRequest,
   UndertakingOtpResult,
 } from './types.ts'
@@ -45,6 +46,20 @@ export function createPermitApi(transport: (request: ApiRequest) => Promise<unkn
       }),
 
     logout: () => call<unknown>({ method: 'POST', path: '/auth/logout' }),
+
+    /** The latest return time is included only when a travel date is given. */
+    getLimits: async (travelDate: string | null): Promise<PicnicLimits> => {
+      const response = await call<{ picnic?: PicnicLimits | null }>({
+        method: 'GET',
+        path: '/limits',
+        enumQuery: { permitType: PERMIT_TYPE },
+        ...(travelDate === null ? {} : { query: { travelDate } }),
+      })
+      if (response.picnic === null || response.picnic === undefined) {
+        throw new ApiError(200, null, 'The server sent no picnic limits.')
+      }
+      return response.picnic
+    },
 
     listApplications: async () => {
       const response = await call<{ applications: ApplicationListItem[] }>({

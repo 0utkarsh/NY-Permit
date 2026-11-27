@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { Link, Navigate, useLocation } from 'react-router'
 import { messageOf } from '../api/client.ts'
-import type { Application } from '../api/types.ts'
+import type { Application, PermitStatus } from '../api/types.ts'
 import { useSession } from '../auth/sessionContext.ts'
 import { Alert } from '../components/Alert.tsx'
+import { Card } from '../components/Card.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
 import { Facts } from '../components/Facts.tsx'
 import { PageHeading } from '../components/PageHeading.tsx'
@@ -13,19 +14,23 @@ import { useApplication } from '../components/useApplication.ts'
 import { formatDay, formatInstant } from '../domain/format.ts'
 import { DC_NOTE } from '../domain/labels.ts'
 
+const WHAT_NEXT: Record<Exclude<PermitStatus, 'DRAFT'>, string> = {
+  SUBMITTED: 'An official has to decide it. Come back to this page to see the decision.',
+  APPROVED: 'Open the pass, print it and carry it on the trip.',
+  REJECTED: 'Travel is not permitted on this application.',
+  WITHDRAWN: 'Travel is not permitted on this application.',
+}
+
 function Decision({ application }: { application: Application }) {
   const { status, decisionReason, decidedAt } = application
   if (decisionReason === null || decisionReason === undefined) return null
   return (
-    <section className="card" aria-labelledby="decision-title">
-      <h2 id="decision-title" className="font-semibold">
-        {status === 'WITHDRAWN' ? 'Decision made before withdrawal' : 'Reason for the decision'}
-      </h2>
-      <p className="mt-1 break-words whitespace-pre-wrap">{decisionReason}</p>
+    <Card title={status === 'WITHDRAWN' ? 'Decision made before withdrawal' : 'Reason for the decision'}>
+      <p className="break-words whitespace-pre-wrap">{decisionReason}</p>
       {decidedAt !== null && decidedAt !== undefined && (
         <p className="hint mt-2">Decided on {formatInstant(decidedAt)}</p>
       )}
-    </section>
+    </Card>
   )
 }
 
@@ -66,10 +71,20 @@ function StatusView({ application, justWithdrawn, onWithdrawn }: StatusViewProps
         <Alert tone="success">Your application is submitted. Check back here for the decision.</Alert>
       )}
       {justWithdrawn && <Alert tone="success">Your application is withdrawn.</Alert>}
-      <section className="card">
-        <p className="mb-3">
-          <StatusBadge status={status} />
-        </p>
+      <div className="card">
+        <StatusBadge status={status} />
+        {status !== 'DRAFT' && <p className="mt-2">{WHAT_NEXT[status]}</p>}
+        {application.approvalLevel === 'DC' && status === 'SUBMITTED' && (
+          <p className="hint mt-2">{DC_NOTE}</p>
+        )}
+        {status === 'APPROVED' && (
+          <Link className="btn btn-primary mt-3 w-full sm:w-auto" to={`/applications/${applicationId}/pass`}>
+            View pass
+          </Link>
+        )}
+      </div>
+      <Decision application={application} />
+      <Card title="Application">
         <Facts
           items={[
             ['Reference number', application.referenceNo],
@@ -84,18 +99,12 @@ function StatusView({ application, justWithdrawn, onWithdrawn }: StatusViewProps
                 ]),
           ]}
         />
-        {application.approvalLevel === 'DC' && status === 'SUBMITTED' && (
-          <p className="hint mt-3">{DC_NOTE}</p>
-        )}
-      </section>
-      <Decision application={application} />
+      </Card>
       {error !== null && <Alert tone="error">{error}</Alert>}
-      <div className="actions">
-        {status === 'APPROVED' && (
-          <Link className="btn btn-primary" to={`/applications/${applicationId}/pass`}>
-            View pass
-          </Link>
-        )}
+      <div className="flex flex-col gap-3 sm:flex-row sm:justify-between">
+        <Link className="btn btn-secondary" to="/">
+          Back to my applications
+        </Link>
         {(status === 'SUBMITTED' || status === 'APPROVED') && (
           <button
             type="button"
@@ -107,9 +116,6 @@ function StatusView({ application, justWithdrawn, onWithdrawn }: StatusViewProps
             Withdraw
           </button>
         )}
-        <Link className="btn btn-secondary" to="/">
-          Back to my applications
-        </Link>
       </div>
       {confirming && (
         <ConfirmDialog

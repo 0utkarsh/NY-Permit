@@ -1,6 +1,7 @@
-// Form state for a picnic application. Checks here are limited to "is it filled in and
-// readable"; the permit rules are the server's, and its messages are shown as they come.
+// Form state for a picnic application, and the checks for "is it filled in and
+// readable". Early warnings about the permit rules are in checks.ts.
 import type { PicnicDetails, VehicleCategory, VehicleUsage } from '../api/types.ts'
+import { licenceFields, licenceValue, OTHER_LICENCE } from './licence.ts'
 
 export type YesNo = boolean | null
 
@@ -31,7 +32,10 @@ export interface FormState {
     name: string
     mobileNumber: string
     licenceNo: string
+    /** A class code, "OTHER", or empty while nothing is chosen. */
     licenceClass: string
+    /** The typed class when "OTHER" is chosen. */
+    licenceClassOther: string
     licenceClassCovers: YesNo
     suspended: YesNo
     recentConviction: YesNo
@@ -85,6 +89,7 @@ export function emptyForm(): FormState {
       mobileNumber: '',
       licenceNo: '',
       licenceClass: '',
+      licenceClassOther: '',
       licenceClassCovers: null,
       suspended: null,
       recentConviction: null,
@@ -129,7 +134,7 @@ export function formFromDetails(details: PicnicDetails): FormState {
       name: driver.name,
       mobileNumber: driver.mobileNumber,
       licenceNo: driver.licenceNo,
-      licenceClass: driver.licenceClass,
+      ...licenceFields(driver.licenceClass),
       licenceClassCovers: driver.licenceClassCovers,
       suspended: driver.suspended,
       recentConviction: driver.recentConviction,
@@ -158,12 +163,12 @@ const CHECKS: Record<DetailStep, (form: FormState) => Check[]> = {
     ['travelDate', pattern(form.travelDate, DAY_PATTERN, 'Choose the travel date.')],
     ['departureTime', pattern(form.departureTime, CLOCK_PATTERN, 'Enter the departure time.')],
     ['returnTime', pattern(form.returnTime, CLOCK_PATTERN, 'Enter the return time.')],
+    ['driveMinutes', wholeNumber(form.driveMinutes, 'Give the one-way driving time.')],
     ['startPoint', text(form.startPoint, 'Enter the starting point.')],
     ['destinationDistrict', text(form.destinationDistrict, 'Enter the destination district.')],
     ['spot', text(form.spot, 'Enter the picnic spot.')],
     ['routeOut', text(form.routeOut, 'Describe the route to the spot.')],
     ['routeBack', text(form.routeBack, 'Describe the return route.')],
-    ['driveMinutes', wholeNumber(form.driveMinutes, 'Enter the one-way driving time in whole minutes.')],
   ],
   vehicle: ({ vehicle, challans }) => [
     ['vehicle.registrationNo', text(vehicle.registrationNo, 'Enter the registration number.')],
@@ -189,7 +194,13 @@ const CHECKS: Record<DetailStep, (form: FormState) => Check[]> = {
     ['driver.name', text(driver.name, "Enter the driver's name.")],
     ['driver.mobileNumber', mobile(driver.mobileNumber)],
     ['driver.licenceNo', text(driver.licenceNo, 'Enter the driving licence number.')],
-    ['driver.licenceClass', text(driver.licenceClass, 'Enter the licence class.')],
+    ['driver.licenceClass', text(driver.licenceClass, 'Choose the licence class.')],
+    [
+      'driver.licenceClassOther',
+      driver.licenceClass === OTHER_LICENCE
+        ? text(driver.licenceClassOther, 'Type the licence class as written on the licence.')
+        : null,
+    ],
     ['driver.licenceClassCovers', choice(driver.licenceClassCovers)],
     ['driver.suspended', choice(driver.suspended)],
     ['driver.recentConviction', choice(driver.recentConviction)],
@@ -209,6 +220,20 @@ export function validateStep(step: DetailStep, form: FormState): FieldError[] {
   return CHECKS[step](form).flatMap(([field, message]) =>
     message === null ? [] : [{ field, message }],
   )
+}
+
+/**
+ * Everything that keeps the step from being left, in the order of the page: what is not
+ * filled in, and the early rule warnings. A warning replaces the plainer message.
+ */
+export function stepProblems(step: DetailStep, form: FormState, warnings: FieldError[]): FieldError[] {
+  const byField = new Map(warnings.map((warning) => [warning.field, warning.message]))
+  const listed = CHECKS[step](form).flatMap(([field, missing]) => {
+    const message = byField.get(field) ?? missing
+    byField.delete(field)
+    return message === null ? [] : [{ field, message }]
+  })
+  return [...listed, ...Array.from(byField, ([field, message]) => ({ field, message }))]
 }
 
 /** The API request details, or null while any step is incomplete. */
@@ -262,7 +287,7 @@ export function toDetails(form: FormState): PicnicDetails | null {
       name: driver.name.trim(),
       mobileNumber: driver.mobileNumber.trim(),
       licenceNo: driver.licenceNo.trim(),
-      licenceClass: driver.licenceClass.trim(),
+      licenceClass: licenceValue(driver.licenceClass, driver.licenceClassOther),
       licenceClassCovers: driver.licenceClassCovers,
       suspended: driver.suspended,
       recentConviction: driver.recentConviction,

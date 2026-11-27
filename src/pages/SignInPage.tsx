@@ -113,7 +113,7 @@ export function SignInPage() {
         )}
         {serverError !== null && <Alert tone="error">{serverError}</Alert>}
         <div className="actions">
-          <button type="submit" className="btn btn-primary" disabled={busy}>
+          <button type="submit" className="btn btn-primary w-full sm:w-auto" disabled={busy}>
             {step === 'mobile' ? 'Send OTP' : 'Sign in'}
           </button>
           {step === 'otp' && (
