@@ -1,0 +1,100 @@
+# Picnic journey permit: citizen website (pilot)
+
+Citizens of the pilot district apply for a permit for a group picnic trip by road. Officials
+decide applications in a separate console. This is a pilot, not an official government website.
+
+React, TypeScript, Vite and Tailwind. It talks only to the permit public API under
+`/ui/permit` on its own origin.
+
+## Run
+
+Needs Node 22.12 or later, and the backend running locally.
+
+```sh
+npm install
+cp .env.example .env.local
+npm run dev        # http://localhost:5173, /ui proxied to the backend
+```
+
+| Command | What it does |
+|---|---|
+| `npm run typecheck` | TypeScript checks |
+| `npm run lint` | ESLint, including accessibility rules; any warning fails |
+| `npm test` | Node's built-in test runner on the logic in `tests/` |
+| `npm run build` | Type check, then production build into `dist/` |
+| `npm run preview` | Serve `dist/` locally with the same `/ui` proxy |
+
+## Settings
+
+| Name | Meaning |
+|---|---|
+| `VITE_MERCHANT_SHORT_ID` | Merchant sent with sign-in. Required. |
+| `VITE_PERMIT_CITY` | Operating city sent with sign-in and shown on the sign-in page. Required. |
+| `PERMIT_DEV_PROXY_TARGET` | Dev and preview only. Defaults to `http://localhost:8116`. |
+
+`VITE_` settings are compiled into the public JavaScript at build time. They are not secrets, and
+changing one needs a new build. The build stops if a required one is missing.
+
+## What production needs
+
+- **HTTPS only**, with HTTP redirected. Sign-in tokens, OTPs, personal details and photos pass
+  over this connection.
+- **A web-server proxy for the API on the same origin.** The API has no CORS support. This site
+  calls only `/ui/permit/`, so expose only that, not the rest of the service's `/ui` APIs.
+- **`X-Forwarded-For` set to the real client address, replacing whatever the client sent.** The
+  backend limits sign-in OTPs by the *first* address in this header. A proxy that appends
+  (`$proxy_add_x_forwarded_for`) lets a caller choose that value and escape the limit. With no
+  header, the per-address limit is skipped. Behind another load balancer, first recover the real
+  address (nginx: `real_ip`, trusting only that balancer).
+- **A request body limit of at least 8 MB** on the proxy. A 5 MB photo is about 7 MB once
+  base64 encoded, and nginx allows 1 MB by default.
+- **A fallback to `index.html`** for page addresses such as `/applications/<id>`.
+- **No logging of request or response bodies** or of the `x-permit-token` header.
+- A backend that really sends SMS (the local fixed test OTP setting must be off).
+
+An nginx outline:
+
+```nginx
+server {
+  listen 443 ssl;
+  # server_name and certificates here
+
+  root /srv/picnic-web/dist;
+
+  add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+  add_header Strict-Transport-Security "max-age=31536000" always;
+  add_header X-Content-Type-Options "nosniff" always;
+
+  location /ui/permit/ {
+    proxy_pass http://permit-backend;                 # your backend upstream
+    proxy_set_header X-Forwarded-For $remote_addr;    # replace, never append
+    client_max_body_size 8m;
+  }
+
+  location / {
+    try_files $uri /index.html;
+  }
+}
+```
+
+The Content-Security-Policy is for the production build. The Vite dev server needs inline scripts
+and will not run under it.
+
+## Privacy
+
+- The only thing kept in browser storage is the session token, in `sessionStorage`. It is cleared on
+  sign out and on any 401.
+- Form data, OTPs and photos stay in memory. A reload or an ended session loses anything not yet
+  saved to a draft; the site warns before unsaved input is left behind.
+- Photos are redrawn in the browser before upload, which drops metadata such as GPS position.
+- No analytics, third-party scripts or web fonts, and nothing is logged to the console.
+
+## Before real use
+
+- **Replace the three consent texts** in `src/pages/SubmitPage.tsx` (undertaking, vehicle owner's
+  self-certification, data consent). They are pilot drafts: the API supplies no wording.
+- The "Before you start" list in `src/pages/apply/RulesNotice.tsx` is a written summary of the
+  rules. The server enforces them, so update the list when they change.
+- Print the pass on paper at 100% scale, check that the QR code measures 11 cm, and scan it with
+  the checkpoint device.
+- Try photo upload on the phones citizens use, including an iPhone and a low-memory Android.

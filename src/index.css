@@ -1,0 +1,154 @@
+@import 'tailwindcss';
+
+:root {
+  color-scheme: light;
+}
+
+@layer base {
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased;
+    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-sky-700;
+  }
+
+  a:not([class]) {
+    @apply underline;
+  }
+}
+
+@layer components {
+  .skip-link {
+    @apply sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:bg-white focus:px-3 focus:py-2;
+  }
+
+  .pilot-tag {
+    @apply ml-1 rounded border border-amber-700 bg-amber-100 px-1.5 py-0.5 align-middle text-xs font-bold tracking-wide text-amber-950 uppercase;
+  }
+
+  .card {
+    @apply rounded-lg border border-slate-300 bg-white p-4;
+  }
+
+  .field {
+    @apply mb-4 min-w-0;
+  }
+
+  .label {
+    @apply mb-1 block font-medium;
+  }
+
+  .hint {
+    @apply text-sm text-slate-600;
+  }
+
+  p.hint:not(:last-child) {
+    @apply mb-1;
+  }
+
+  .input {
+    @apply block min-h-11 w-full min-w-0 rounded-md border border-slate-500 bg-white px-3 py-2 text-base aria-invalid:border-2 aria-invalid:border-red-700;
+  }
+
+  .file-input {
+    @apply block w-full min-w-0 text-sm file:mr-3 file:min-h-11 file:cursor-pointer file:rounded-md file:border file:border-slate-500 file:bg-white file:px-3 file:font-medium;
+  }
+
+  .field-error {
+    @apply mt-1 text-sm font-medium text-red-800;
+  }
+
+  .choice {
+    @apply flex min-h-11 min-w-20 cursor-pointer items-center gap-2 rounded-md border border-slate-500 bg-white px-4 has-checked:border-2 has-checked:border-sky-800 has-checked:bg-sky-50;
+  }
+
+  .actions {
+    @apply mt-5 flex flex-wrap items-center gap-3;
+  }
+
+  .btn {
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border px-4 py-2 text-center font-semibold disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .btn-primary {
+    @apply border-sky-800 bg-sky-800 text-white;
+  }
+
+  .btn-secondary {
+    @apply border-slate-500 bg-white text-slate-900;
+  }
+
+  .btn-danger {
+    @apply border-red-800 bg-white text-red-800;
+  }
+
+  .link {
+    @apply min-h-11 cursor-pointer font-medium text-sky-800 underline;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .alert {
+    @apply my-4 rounded-md border-l-4 p-3 break-words;
+  }
+
+  .alert-error {
+    @apply border-red-700 bg-red-50 text-red-950;
+  }
+
+  .alert-success {
+    @apply border-green-700 bg-green-50 text-green-950;
+  }
+
+  .alert-info {
+    @apply border-sky-700 bg-sky-50 text-sky-950;
+  }
+
+  .dialog {
+    @apply m-auto w-[min(28rem,calc(100%-2rem))] rounded-lg border border-slate-400 bg-white p-5 text-slate-900 backdrop:bg-black/50;
+  }
+
+  .sheet {
+    @apply mt-4 space-y-4 rounded-lg border border-slate-300 bg-white p-4 print:mt-0 print:space-y-3 print:rounded-none print:border-0 print:p-0 print:text-sm;
+  }
+
+  /*
+   * The code is 11 cm wide inside a 14.2 cm white square, leaving 1.6 cm of quiet zone
+   * on each side (more than the four modules a reader needs). On screen both shrink
+   * together to fit a narrow phone.
+   */
+  .qr-frame {
+    @apply mx-auto grid aspect-square place-items-center bg-white;
+    width: min(100%, 14.2cm);
+  }
+
+  .qr-code {
+    width: 77.46%;
+    height: auto;
+  }
+}
+
+@page {
+  size: A4;
+  margin: 10mm;
+}
+
+@media print {
+  body {
+    background: #fff;
+    color: #000;
+  }
+
+  .qr-frame {
+    width: 14.2cm;
+    height: 14.2cm;
+    break-inside: avoid;
+  }
+
+  .qr-code {
+    width: 11cm;
+    height: 11cm;
+  }
+}
