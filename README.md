@@ -3,8 +3,9 @@
 Citizens of the pilot district apply for a permit for a group picnic trip by road. Officials
 decide applications in a separate console. This is a pilot, not an official government website.
 
-React, TypeScript, Vite and Tailwind. It talks only to the permit public API under
-`/ui/permit` on its own origin.
+React, TypeScript, Vite and Tailwind. It talks to the permit public API under `/ui/permit` on
+its own origin. The optional map on the trip step also loads OpenStreetMap tiles and searches with
+Photon (see Privacy).
 
 ## Run
 
@@ -33,9 +34,18 @@ these values is written into this code, and sunset is never worked out here. If 
 be loaded, the form says so and leaves those checks to the server. On a saved draft it also shows
 the server's `ruleFailures` on the step that can fix them.
 
-A few checks need no threshold and are in `src/domain/checks.ts`: any unpaid challan, unpaid
-above the number on record, a return too soon for the drive both ways, a disqualifying driver
-answer, and a document that runs out before the travel date.
+A few checks need no threshold and are in `src/domain/checks.ts`: any unpaid challan, a return
+too soon for the drive both ways, a disqualifying driver answer, and a document that runs out
+before the travel date.
+
+What each answer may contain is in `src/domain/validation.ts`: names in any script, registration,
+licence and mobile number formats, lengths, number ranges, real dates and times, and answers that
+must agree, such as the challan counts or the group leader among the passengers. The server's form
+check applies the same rules, limits and messages, so change both together. Answers are normalised
+before they are sent (spaces collapsed, format characters dropped, curly apostrophes made
+straight, numbers upper-cased without separators, +91 or 0 removed from mobiles), and the form
+shows what a registration or licence number is saved as. Errors show when a field is left or on
+Continue, then follow each change until fixed. A field's own problem shows before a rule warning.
 
 ## Settings
 
@@ -74,7 +84,7 @@ server {
 
   root /srv/picnic-web/dist;
 
-  add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+  add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data: https://tile.openstreetmap.org; connect-src 'self' https://photon.komoot.io; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
   add_header Strict-Transport-Security "max-age=31536000" always;
   add_header X-Content-Type-Options "nosniff" always;
 
@@ -101,6 +111,11 @@ and will not run under it.
   saved to a draft; the site warns before unsaved input is left behind.
 - Photos are redrawn in the browser before upload, which drops metadata such as GPS position.
 - No analytics, third-party scripts or web fonts, and nothing is logged to the console.
+- The map is optional and loads only when someone opens it. Its pictures come from
+  `tile.openstreetmap.org` and place searches go to `photon.komoot.io`, so those services see the
+  person's IP address and what they search for. Tile requests send this site's origin as the
+  referrer, which OpenStreetMap requires; nothing else sends one. Only the pinned point
+  (latitude and longitude) is saved with the draft.
 
 ## Before real use
 
@@ -108,7 +123,12 @@ and will not run under it.
   self-certification, data consent). They are pilot drafts: the API supplies no wording.
 - The wording of the "Before you start" list and of the early warnings is the site's own. Their
   numbers come from the server, but a new kind of rule needs new wording here.
-- Confirm the licence class choices in `src/domain/licence.ts` with the licensing authority.
+- Confirm the licence class choices, and which classes cover each type of vehicle, with the
+  licensing authority. The district settings on the server decide; the defaults in
+  `src/domain/licence.ts` apply only when a server does not send them.
+- The public OpenStreetMap tile servers and the public Photon server are for light use. Before
+  real traffic, move to a tile and search service that allows it, and change the addresses in
+  `src/pages/apply/PlaceMap.tsx`, `src/api/photon.ts` and the Content-Security-Policy.
 - Print the pass on paper, on A4 and on US Letter if both are used, at 100% scale with the
   browser's headers and footers off. Check that the QR code measures 11 cm and scan it with the
   checkpoint device.

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ApiError, buildRequest, errorFromResponse, send, type ApiRequest } from '../src/api/client.ts'
 import { createPermitApi } from '../src/api/permit.ts'
-import { validityFor } from '../src/domain/documents.ts'
+import { isMaskedAadhaar, takesValidity, validityFor } from '../src/domain/documents.ts'
 
 function recorder(response: unknown = {}) {
   const requests: ApiRequest[] = []
@@ -124,4 +124,15 @@ test('validity sent with a photo follows the document type', () => {
     validUntil: '2027-01-01',
     lifetime: false,
   })
+})
+
+test('the masked Aadhaar photos, like the challan status, have no valid-until date', () => {
+  for (const documentType of ['APPLICANT_AADHAAR', 'DRIVER_AADHAAR'] as const) {
+    assert.equal(takesValidity(documentType), false)
+    assert.equal(isMaskedAadhaar(documentType), true)
+    assert.deepEqual(validityFor(documentType, { validUntil: '', lifetime: false }), { validUntil: null, lifetime: false })
+  }
+  assert.equal(takesValidity('CHALLAN_STATUS'), false)
+  assert.equal(isMaskedAadhaar('CHALLAN_STATUS'), false)
+  assert.equal(takesValidity('DRIVING_LICENCE'), true)
 })

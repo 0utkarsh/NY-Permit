@@ -18,14 +18,14 @@ const router = createBrowserRouter([
     element: <Layout />,
     errorElement: <CrashPage />,
     children: [
-      { path: 'sign-in', element: <SignInPage /> },
+      { path: 'sign-in', element: <SignInPage />, handle: { wide: true } },
       {
         element: <RequireSession />,
         children: [
           { index: true, element: <ApplicationsPage /> },
-          { path: 'apply', element: <NewApplicationPage /> },
+          { path: 'apply', element: <NewApplicationPage />, handle: { wide: true } },
           { path: 'applications/:applicationId', element: <StatusPage /> },
-          { path: 'applications/:applicationId/edit', element: <EditApplicationPage /> },
+          { path: 'applications/:applicationId/edit', element: <EditApplicationPage />, handle: { wide: true } },
           { path: 'applications/:applicationId/submit', element: <SubmitPage /> },
           { path: 'applications/:applicationId/pass', element: <PassPage /> },
         ],

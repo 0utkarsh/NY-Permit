@@ -12,7 +12,7 @@ export function ActionBar({ note = null, children }: ActionBarProps) {
   return (
     <div className="action-bar">
       {note !== null && (
-        <p className="mb-2 text-sm font-medium" role="status">
+        <p className="field-error mt-0 mb-2" role="status">
           {note}
         </p>
       )}

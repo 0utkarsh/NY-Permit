@@ -1,5 +1,8 @@
-import type { InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
+import { createContext, useContext, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from 'react'
 import { fieldId } from './fieldId.ts'
+
+/** Told when focus leaves a text field or a list, so a form can start showing its errors. */
+export const FieldLeave = createContext<(name: string, value: string) => void>(() => undefined)
 
 interface FieldProps {
   name: string
@@ -8,10 +11,11 @@ interface FieldProps {
   error?: string | undefined
 }
 
-function describedBy(name: string, hint?: string, error?: string): string | undefined {
+function describedBy(name: string, hint?: string, error?: string, extra?: string): string | undefined {
   const ids = [
     hint === undefined ? null : `${fieldId(name)}-hint`,
     error === undefined ? null : `${fieldId(name)}-error`,
+    extra ?? null,
   ].filter((id) => id !== null)
   return ids.length === 0 ? undefined : ids.join(' ')
 }
@@ -37,7 +41,7 @@ export function FieldMessage({ name, error }: { name: string; error?: string | u
   )
 }
 
-function Shell({ name, label, hint, error, children }: FieldProps & { children: ReactNode }) {
+function Shell({ name, label, hint, error, after, children }: FieldProps & { after?: ReactNode; children: ReactNode }) {
   return (
     <div className="field">
       <label className="label" htmlFor={fieldId(name)}>
@@ -46,19 +50,25 @@ function Shell({ name, label, hint, error, children }: FieldProps & { children: 
       <Hint name={name} hint={hint} />
       {children}
       <FieldMessage name={name} error={error} />
+      {after}
     </div>
   )
 }
 
 type TextProps = FieldProps &
-  Omit<InputHTMLAttributes<HTMLInputElement>, 'id' | 'name' | 'value' | 'onChange'> & {
+  Omit<InputHTMLAttributes<HTMLInputElement>, 'id' | 'name' | 'value' | 'onChange' | 'children'> & {
     value: string
     onChange: (value: string) => void
+    /** Shown under the field, such as controls that belong to it. */
+    children?: ReactNode
+    /** Another element that describes the field. */
+    describedById?: string | undefined
   }
 
-export function TextField({ name, label, hint, error, onChange, ...input }: TextProps) {
+export function TextField({ name, label, hint, error, onChange, onBlur, children, describedById, ...input }: TextProps) {
+  const leave = useContext(FieldLeave)
   return (
-    <Shell name={name} label={label} hint={hint} error={error}>
+    <Shell name={name} label={label} hint={hint} error={error} after={children}>
       <input
         type="text"
         autoComplete="off"
@@ -67,9 +77,13 @@ export function TextField({ name, label, hint, error, onChange, ...input }: Text
         name={name}
         className="input"
         aria-invalid={error !== undefined}
-        aria-describedby={describedBy(name, hint, error)}
+        aria-describedby={describedBy(name, hint, error, describedById)}
         onChange={(event) => {
           onChange(event.target.value)
+        }}
+        onBlur={(event) => {
+          onBlur?.(event)
+          leave(name, event.target.value)
         }}
       />
     </Shell>
@@ -83,6 +97,7 @@ type AreaProps = FieldProps &
   }
 
 export function TextAreaField({ name, label, hint, error, value, maxLength, onChange }: AreaProps) {
+  const leave = useContext(FieldLeave)
   return (
     <Shell name={name} label={label} hint={hint} error={error}>
       <textarea
@@ -97,6 +112,9 @@ export function TextAreaField({ name, label, hint, error, value, maxLength, onCh
         aria-describedby={describedBy(name, hint, error)}
         onChange={(event) => {
           onChange(event.target.value)
+        }}
+        onBlur={(event) => {
+          leave(name, event.target.value)
         }}
       />
     </Shell>
@@ -114,6 +132,7 @@ type ChoiceProps = FieldProps & {
 
 export function ChoiceField(props: ChoiceProps) {
   const { name, label, hint, error, value, groups, placeholder = 'Choose one' } = props
+  const leave = useContext(FieldLeave)
   const options = (list: ChoiceProps['groups'][number]['options']) =>
     list.map((option) => (
       <option key={option.value} value={option.value}>
@@ -132,6 +151,9 @@ export function ChoiceField(props: ChoiceProps) {
         aria-describedby={describedBy(name, hint, error)}
         onChange={(event) => {
           props.onChange(event.target.value)
+        }}
+        onBlur={(event) => {
+          leave(name, event.target.value)
         }}
       >
         <option value="">{placeholder}</option>
@@ -174,13 +196,19 @@ type YesNoProps = FieldProps & {
   onChange: (value: boolean) => void
 }
 
-/** Neither answer is preselected: each declaration has to be made by the applicant. */
+/**
+ * Neither answer is preselected: each declaration has to be made by the applicant. The
+ * error bar sits in the card's padding, so the answers do not move when it appears.
+ */
 export function YesNoField({ name, label, hint, error, value, onChange }: YesNoProps) {
   return (
-    <fieldset className="field" aria-describedby={describedBy(name, hint, error)}>
+    <fieldset
+      className={`field -ml-4 border-l-4 pl-3 ${error === undefined ? 'border-transparent' : 'border-red-600'}`}
+      aria-describedby={describedBy(name, hint, error)}
+    >
       <legend className="label">{label}</legend>
       <Hint name={name} hint={hint} />
-      <div className="flex gap-3">
+      <div className="grid max-w-sm grid-cols-2 gap-3">
         {[true, false].map((answer) => (
           <label key={String(answer)} className="choice">
             <input
@@ -193,6 +221,44 @@ export function YesNoField({ name, label, hint, error, value, onChange }: YesNoP
               }}
             />
             {answer ? 'Yes' : 'No'}
+          </label>
+        ))}
+      </div>
+      <FieldMessage name={name} error={error} />
+    </fieldset>
+  )
+}
+
+type RadioProps<T extends string> = FieldProps & {
+  value: T | ''
+  options: Record<T, string>
+  onChange: (value: T) => void
+}
+
+/** A short list of answers, all in view as large cards. Nothing is preselected. */
+export function RadioField<T extends string>({ name, label, hint, error, value, options, onChange }: RadioProps<T>) {
+  const keys = Object.keys(options) as T[]
+  return (
+    <fieldset
+      className={`field -ml-4 border-l-4 pl-3 ${error === undefined ? 'border-transparent' : 'border-red-600'}`}
+      aria-describedby={describedBy(name, hint, error)}
+    >
+      <legend className="label">{label}</legend>
+      <Hint name={name} hint={hint} />
+      <div className="grid max-w-sm grid-cols-2 gap-3">
+        {keys.map((key, index) => (
+          <label key={key} className="choice">
+            <input
+              type="radio"
+              id={index === 0 ? fieldId(name) : undefined}
+              name={name}
+              value={key}
+              checked={value === key}
+              onChange={() => {
+                onChange(key)
+              }}
+            />
+            {options[key]}
           </label>
         ))}
       </div>
@@ -214,7 +280,7 @@ export function CheckboxField({ name, label, hint, error, checked, onChange }: C
           type="checkbox"
           id={fieldId(name)}
           name={name}
-          className="mt-1 size-5 shrink-0"
+          className="mt-1 size-5 shrink-0 accent-brand-700"
           checked={checked}
           aria-invalid={error !== undefined}
           aria-describedby={describedBy(name, hint, error)}

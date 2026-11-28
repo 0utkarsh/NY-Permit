@@ -9,21 +9,26 @@ export function NewApplicationPage() {
 }
 
 function EditDraft() {
-  const requested: unknown = Reflect.get(Object(useLocation().state), 'step')
+  const location = useLocation()
+  const requested: unknown = Reflect.get(Object(location.state), 'step')
+  const reopened: unknown = Reflect.get(Object(location.state), 'reopened')
   const { resource, reload } = useApplication()
   return (
-    <ResourceView resource={resource} onRetry={reload}>
-      {(application) =>
-        application.status === 'DRAFT' ? (
-          <ApplicationWizard
-            draft={application}
-            initialStep={WIZARD_STEPS.find((step) => step === requested) ?? 'review'}
-          />
-        ) : (
-          <Navigate to={`/applications/${application.applicationId}`} replace />
-        )
-      }
-    </ResourceView>
+    <div className={resource.status === 'ready' ? undefined : 'page'}>
+      <ResourceView resource={resource} onRetry={reload}>
+        {(application) =>
+          application.status === 'DRAFT' ? (
+            <ApplicationWizard
+              draft={application}
+              initialStep={WIZARD_STEPS.find((step) => step === requested) ?? 'review'}
+              reopened={reopened === true}
+            />
+          ) : (
+            <Navigate to={`/applications/${application.applicationId}`} replace />
+          )
+        }
+      </ResourceView>
+    </div>
   )
 }
 

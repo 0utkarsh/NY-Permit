@@ -1,7 +1,44 @@
-// Form state for a picnic application, and the checks for "is it filled in and
-// readable". Early warnings about the permit rules are in checks.ts.
-import type { PicnicDetails, VehicleCategory, VehicleUsage } from '../api/types.ts'
-import { licenceFields, licenceValue, OTHER_LICENCE } from './licence.ts'
+// Form state for a picnic application, and the checks that hold a step back: what is still
+// missing, and answers that break the rules in validation.ts. Early warnings about the permit
+// rules are in checks.ts.
+import type { PicnicDetails, PicnicPlace, VehicleCategory, VehicleUsage } from '../api/types.ts'
+import { travelWindow } from './district.ts'
+import {
+  asksCover,
+  LICENCE_MISMATCH,
+  licenceFields,
+  licenceRules,
+  licenceValue,
+  mappedCover,
+  OTHER_LICENCE,
+  type LicenceRules,
+} from './licence.ts'
+import { validPlace } from './places.ts'
+import {
+  challanCountProblem,
+  clockProblem,
+  districtProblem,
+  leaderListedProblem,
+  licenceClassProblem,
+  licenceNumberProblem,
+  mobileProblem,
+  named,
+  normaliseLicence,
+  normaliseMobile,
+  normaliseRegistration,
+  normaliseText,
+  ownerNameProblem,
+  personNameProblem,
+  placeProblem,
+  registrationProblem,
+  returnTimeProblem,
+  routeProblem,
+  seatingCapacityProblem,
+  travelDateProblem,
+  unpaidAmountProblem,
+  unpaidChallansProblem,
+  type TravelWindow,
+} from './validation.ts'
 
 export type YesNo = boolean | null
 
@@ -44,6 +81,8 @@ export interface FormState {
   }
   handymanName: string
   passengerNames: string[]
+  startLocation: PicnicPlace | null
+  spotLocation: PicnicPlace | null
 }
 
 export type DetailStep = 'trip' | 'vehicle' | 'driver' | 'passengers'
@@ -55,10 +94,7 @@ export interface FieldError {
   message: string
 }
 
-export const MOBILE_PATTERN = /^\d{10}$/
-const WHOLE_NUMBER_PATTERN = /^\d{1,9}$/
-const CLOCK_PATTERN = /^\d{2}:\d{2}$/
-const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+const DRIVE_MINUTES_PATTERN = /^\d{1,9}$/
 
 export function emptyForm(): FormState {
   return {
@@ -98,6 +134,8 @@ export function emptyForm(): FormState {
     },
     handymanName: '',
     passengerNames: [''],
+    startLocation: null,
+    spotLocation: null,
   }
 }
 
@@ -143,110 +181,197 @@ export function formFromDetails(details: PicnicDetails): FormState {
     },
     handymanName: details.handymanName ?? '',
     passengerNames: [...details.passengerNames],
+    startLocation: validPlace(details.startLocation),
+    spotLocation: validPlace(details.spotLocation),
   }
 }
 
 type Check = [field: string, problem: string | null]
+type FieldCheck = (value: string) => string | null
 
 const text = (value: string, message: string) => (value.trim() === '' ? message : null)
-const pattern = (value: string, expected: RegExp, message: string) =>
-  expected.test(value.trim()) ? null : message
-const choice = (value: YesNo) => (value === null ? 'Choose yes or no.' : null)
-const mobile = (value: string) =>
-  pattern(value, MOBILE_PATTERN, 'Enter a 10-digit mobile number, digits only.')
-const wholeNumber = (value: string, message: string) =>
-  pattern(value, WHOLE_NUMBER_PATTERN, message)
+const filled = (value: string, missing: string, problem: FieldCheck) =>
+  normaliseText(value) === '' ? missing : problem(value)
+const optional = (value: string, problem: FieldCheck) => (normaliseText(value) === '' ? null : problem(value))
+const labelled =
+  (name: string, problem: FieldCheck): FieldCheck =>
+  (value) =>
+    named(name, problem(value))
+const choice = (question: string, value: YesNo) => (value === null ? named(question, 'Choose yes or no.') : null)
 
-const CHECKS: Record<DetailStep, (form: FormState) => Check[]> = {
-  trip: (form) => [
-    ['leaderName', text(form.leaderName, "Enter the group leader's name.")],
-    ['travelDate', pattern(form.travelDate, DAY_PATTERN, 'Choose the travel date.')],
-    ['departureTime', pattern(form.departureTime, CLOCK_PATTERN, 'Enter the departure time.')],
-    ['returnTime', pattern(form.returnTime, CLOCK_PATTERN, 'Enter the return time.')],
-    ['driveMinutes', wholeNumber(form.driveMinutes, 'Give the one-way driving time.')],
-    ['startPoint', text(form.startPoint, 'Enter the starting point.')],
-    ['destinationDistrict', text(form.destinationDistrict, 'Enter the destination district.')],
-    ['spot', text(form.spot, 'Enter the picnic spot.')],
-    ['routeOut', text(form.routeOut, 'Describe the route to the spot.')],
-    ['routeBack', text(form.routeBack, 'Describe the return route.')],
+/** Each row's own problem, with the missing leader right after the first row's. */
+function passengerChecks(form: FormState): Check[] {
+  return form.passengerNames.flatMap((name, index): Check[] => {
+    const row = String(index + 1)
+    const field = `passengerNames.${String(index)}`
+    const missing = `Enter a name for passenger ${row}, or remove the row.`
+    const own: Check = [field, filled(name, missing, labelled(`Passenger ${row}`, personNameProblem))]
+    return index === 0 ? [own, [field, leaderListedProblem(form.leaderName, form.passengerNames)]] : [own]
+  })
+}
+
+const CHECKS: Record<DetailStep, (form: FormState, dates: TravelWindow, licence: LicenceRules) => Check[]> = {
+  trip: (form, dates) => [
+    ['leaderName', filled(form.leaderName, "Enter the group leader's name.", personNameProblem)],
+    ['travelDate', travelDateProblem(form.travelDate, dates)],
+    ['departureTime', filled(form.departureTime, 'Enter the departure time.', labelled('Departure time', clockProblem))],
+    [
+      'returnTime',
+      filled(
+        form.returnTime,
+        'Enter the return time.',
+        (value) => named('Return time', clockProblem(value)) ?? returnTimeProblem(value, form.departureTime),
+      ),
+    ],
+    [
+      'driveMinutes',
+      DRIVE_MINUTES_PATTERN.test(form.driveMinutes.trim()) ? null : 'Choose how long the drive takes, one way.',
+    ],
+    ['startPoint', filled(form.startPoint, 'Enter the starting point.', labelled('Starting point', placeProblem))],
+    ['destinationDistrict', filled(form.destinationDistrict, 'Enter the destination district.', districtProblem)],
+    ['spot', filled(form.spot, 'Enter the picnic spot.', labelled('Picnic spot', placeProblem))],
+    ['routeOut', filled(form.routeOut, 'Describe the route to the spot.', labelled('Route to the spot', routeProblem))],
+    ['routeBack', filled(form.routeBack, 'Describe the return route.', labelled('Return route', routeProblem))],
   ],
   vehicle: ({ vehicle, challans }) => [
-    ['vehicle.registrationNo', text(vehicle.registrationNo, 'Enter the registration number.')],
+    ['vehicle.registrationNo', filled(vehicle.registrationNo, 'Enter the registration number.', registrationProblem)],
     ['vehicle.category', text(vehicle.category, 'Choose the type of vehicle.')],
     ['vehicle.usage', text(vehicle.usage, 'Choose how the vehicle is used.')],
     [
       'vehicle.seatingCapacity',
-      wholeNumber(vehicle.seatingCapacity, 'Enter the number of seats, in digits.'),
+      filled(vehicle.seatingCapacity, 'Enter the number of seats, in digits.', seatingCapacityProblem),
     ],
-    ['vehicle.ownerName', text(vehicle.ownerName, "Enter the owner's name.")],
-    ['vehicle.ownerMobileNumber', mobile(vehicle.ownerMobileNumber)],
-    ['vehicle.fitnessRequired', choice(vehicle.fitnessRequired)],
-    ['vehicle.permitRequired', choice(vehicle.permitRequired)],
-    ['vehicle.speedLimiterRequired', choice(vehicle.speedLimiterRequired)],
-    ['challans.onRecord', wholeNumber(challans.onRecord, 'Enter the challans on record (0 if none).')],
-    ['challans.unpaid', wholeNumber(challans.unpaid, 'Enter the unpaid challans (0 if none).')],
+    ['vehicle.ownerName', filled(vehicle.ownerName, "Enter the owner's name.", ownerNameProblem)],
+    ['vehicle.ownerMobileNumber', mobileProblem(vehicle.ownerMobileNumber)],
+    ['vehicle.fitnessRequired', choice('Fitness certificate', vehicle.fitnessRequired)],
+    ['vehicle.permitRequired', choice('Vehicle permit', vehicle.permitRequired)],
+    ['vehicle.speedLimiterRequired', choice('Speed limiter', vehicle.speedLimiterRequired)],
+    [
+      'challans.onRecord',
+      filled(
+        challans.onRecord,
+        'Enter the challans on record (0 if none).',
+        labelled('Challans on record', challanCountProblem),
+      ),
+    ],
+    [
+      'challans.unpaid',
+      filled(
+        challans.unpaid,
+        'Enter the unpaid challans (0 if none).',
+        (value) =>
+          named('Unpaid challans', challanCountProblem(value)) ?? unpaidChallansProblem(value, challans.onRecord),
+      ),
+    ],
     [
       'challans.unpaidAmount',
-      wholeNumber(challans.unpaidAmount, 'Enter the unpaid amount in whole rupees (0 if none).'),
+      filled(challans.unpaidAmount, 'Enter the unpaid amount in whole rupees (0 if none).', (value) =>
+        unpaidAmountProblem(value, challans.unpaid),
+      ),
     ],
   ],
-  driver: ({ driver }) => [
-    ['driver.name', text(driver.name, "Enter the driver's name.")],
-    ['driver.mobileNumber', mobile(driver.mobileNumber)],
-    ['driver.licenceNo', text(driver.licenceNo, 'Enter the driving licence number.')],
-    ['driver.licenceClass', text(driver.licenceClass, 'Choose the licence class.')],
+  driver: ({ driver, vehicle }, { today }, licence) => [
+    ['driver.name', filled(driver.name, "Enter the driver's name.", personNameProblem)],
+    ['driver.mobileNumber', mobileProblem(driver.mobileNumber)],
+    [
+      'driver.licenceNo',
+      filled(driver.licenceNo, 'Enter the driving licence number.', (value) => licenceNumberProblem(value, today)),
+    ],
+    [
+      'driver.licenceClass',
+      text(driver.licenceClass, 'Choose the licence class.') ??
+        (mappedCover(licence, vehicle.category, licenceValue(driver.licenceClass, driver.licenceClassOther)) === false
+          ? LICENCE_MISMATCH
+          : null),
+    ],
     [
       'driver.licenceClassOther',
       driver.licenceClass === OTHER_LICENCE
-        ? text(driver.licenceClassOther, 'Type the licence class as written on the licence.')
+        ? filled(driver.licenceClassOther, 'Type the licence class as written on the licence.', licenceClassProblem)
         : null,
     ],
-    ['driver.licenceClassCovers', choice(driver.licenceClassCovers)],
-    ['driver.suspended', choice(driver.suspended)],
-    ['driver.recentConviction', choice(driver.recentConviction)],
-    ['driver.medicallyFit', choice(driver.medicallyFit)],
-    ['driver.knowsRoute', choice(driver.knowsRoute)],
+    [
+      'driver.licenceClassCovers',
+      asksCover(licence, vehicle.category, driver.licenceClass, driver.licenceClassOther)
+        ? choice('Licence covers this vehicle', driver.licenceClassCovers)
+        : null,
+    ],
+    ['driver.suspended', choice('Licence suspended', driver.suspended)],
+    ['driver.recentConviction', choice('Conviction in the last three years', driver.recentConviction)],
+    ['driver.medicallyFit', choice('Fit to drive', driver.medicallyFit)],
+    ['driver.knowsRoute', choice('Knows the route', driver.knowsRoute)],
   ],
-  passengers: (form) =>
-    form.passengerNames.length === 0
-      ? [['addPassenger', 'Add at least one passenger.']]
-      : form.passengerNames.map((name, index) => [
-          `passengerNames.${String(index)}`,
-          text(name, `Enter a name for passenger ${String(index + 1)}, or remove the row.`),
-        ]),
+  passengers: (form) => [
+    ...passengerChecks(form),
+    ['addPassenger', form.passengerNames.length === 0 ? 'Add at least one passenger.' : null],
+    ['seats', null],
+    ['handymanName', optional(form.handymanName, labelled('Handyman', personNameProblem))],
+  ],
 }
 
-export function validateStep(step: DetailStep, form: FormState): FieldError[] {
-  return CHECKS[step](form).flatMap(([field, message]) =>
+export function validateStep(
+  step: DetailStep,
+  form: FormState,
+  dates = travelWindow(null),
+  licence = licenceRules(null),
+): FieldError[] {
+  return CHECKS[step](form, dates, licence).flatMap(([field, message]) =>
     message === null ? [] : [{ field, message }],
   )
 }
 
 /**
- * Everything that keeps the step from being left, in the order of the page: what is not
- * filled in, and the early rule warnings. A warning replaces the plainer message.
+ * Everything that keeps the step from being left, in the order of the page: answers that are
+ * missing, badly formed or do not agree, and the early rule warnings. A field's own problem
+ * has to be fixed first, so its warning is listed only once the answer is well formed.
  */
-export function stepProblems(step: DetailStep, form: FormState, warnings: FieldError[]): FieldError[] {
-  const byField = new Map(warnings.map((warning) => [warning.field, warning.message]))
-  const listed = CHECKS[step](form).flatMap(([field, missing]) => {
-    const message = byField.get(field) ?? missing
+export function stepProblems(
+  step: DetailStep,
+  form: FormState,
+  warnings: FieldError[],
+  dates = travelWindow(null),
+  licence = licenceRules(null),
+): FieldError[] {
+  const checks = CHECKS[step](form, dates, licence)
+  const flagged = new Set(checks.flatMap(([field, problem]) => (problem === null ? [] : [field])))
+  const byField = new Map(
+    warnings.filter((warning) => !flagged.has(warning.field)).map((warning) => [warning.field, warning.message]),
+  )
+  const listed = checks.flatMap(([field, problem]) => {
+    const message = problem ?? byField.get(field) ?? null
     byField.delete(field)
     return message === null ? [] : [{ field, message }]
   })
   return [...listed, ...Array.from(byField, ([field, message]) => ({ field, message }))]
 }
 
-/** The API request details, or null while any step is incomplete. */
-export function toDetails(form: FormState): PicnicDetails | null {
-  if (DETAIL_STEPS.some((step) => validateStep(step, form).length > 0)) return null
+const ROW_FIELD = /^passengerNames\.(\d+)$/
+
+/** The field names without the passenger rows from `from` on, which moved when a row was added or removed. */
+export function withoutRowsFrom(fields: Iterable<string>, from: number): string[] {
+  return Array.from(fields).filter((field) => {
+    const row = ROW_FIELD.exec(field)?.[1]
+    return row === undefined || Number(row) < from
+  })
+}
+
+/** The API request details, normalised as they are saved, or null while any step is incomplete. */
+export function toDetails(
+  form: FormState,
+  dates = travelWindow(null),
+  licence = licenceRules(null),
+): PicnicDetails | null {
+  if (DETAIL_STEPS.some((step) => validateStep(step, form, dates, licence).length > 0)) return null
 
   const { vehicle, challans, driver } = form
   if (vehicle.category === '' || vehicle.usage === '') return null
+  const licenceClass = licenceValue(driver.licenceClass, driver.licenceClassOther)
+  const covers = mappedCover(licence, vehicle.category, licenceClass) ?? driver.licenceClassCovers
   if (
     vehicle.fitnessRequired === null ||
     vehicle.permitRequired === null ||
     vehicle.speedLimiterRequired === null ||
-    driver.licenceClassCovers === null ||
+    covers === null ||
     driver.suspended === null ||
     driver.recentConviction === null ||
     driver.medicallyFit === null ||
@@ -255,46 +380,48 @@ export function toDetails(form: FormState): PicnicDetails | null {
     return null
   }
 
-  const handyman = form.handymanName.trim()
+  const handyman = normaliseText(form.handymanName)
   return {
-    leaderName: form.leaderName.trim(),
+    leaderName: normaliseText(form.leaderName),
     travelDate: form.travelDate,
     departureTime: form.departureTime,
     returnTime: form.returnTime,
-    startPoint: form.startPoint.trim(),
-    destinationDistrict: form.destinationDistrict.trim(),
-    spot: form.spot.trim(),
-    routeOut: form.routeOut.trim(),
-    routeBack: form.routeBack.trim(),
+    startPoint: normaliseText(form.startPoint),
+    destinationDistrict: normaliseText(form.destinationDistrict),
+    spot: normaliseText(form.spot),
+    routeOut: normaliseText(form.routeOut),
+    routeBack: normaliseText(form.routeBack),
     driveMinutes: Number(form.driveMinutes.trim()),
     vehicle: {
-      registrationNo: vehicle.registrationNo.trim(),
+      registrationNo: normaliseRegistration(vehicle.registrationNo),
       category: vehicle.category,
       usage: vehicle.usage,
-      seatingCapacity: Number(vehicle.seatingCapacity.trim()),
-      ownerName: vehicle.ownerName.trim(),
-      ownerMobileNumber: vehicle.ownerMobileNumber.trim(),
+      seatingCapacity: Number(normaliseText(vehicle.seatingCapacity)),
+      ownerName: normaliseText(vehicle.ownerName),
+      ownerMobileNumber: normaliseMobile(vehicle.ownerMobileNumber),
       fitnessRequired: vehicle.fitnessRequired,
       permitRequired: vehicle.permitRequired,
       speedLimiterRequired: vehicle.speedLimiterRequired,
     },
     challans: {
-      onRecord: Number(challans.onRecord.trim()),
-      unpaid: Number(challans.unpaid.trim()),
-      unpaidAmount: Number(challans.unpaidAmount.trim()),
+      onRecord: Number(normaliseText(challans.onRecord)),
+      unpaid: Number(normaliseText(challans.unpaid)),
+      unpaidAmount: Number(normaliseText(challans.unpaidAmount)),
     },
     driver: {
-      name: driver.name.trim(),
-      mobileNumber: driver.mobileNumber.trim(),
-      licenceNo: driver.licenceNo.trim(),
-      licenceClass: licenceValue(driver.licenceClass, driver.licenceClassOther),
-      licenceClassCovers: driver.licenceClassCovers,
+      name: normaliseText(driver.name),
+      mobileNumber: normaliseMobile(driver.mobileNumber),
+      licenceNo: normaliseLicence(driver.licenceNo),
+      licenceClass,
+      licenceClassCovers: covers,
       suspended: driver.suspended,
       recentConviction: driver.recentConviction,
       medicallyFit: driver.medicallyFit,
       knowsRoute: driver.knowsRoute,
     },
     handymanName: handyman === '' ? null : handyman,
-    passengerNames: form.passengerNames.map((name) => name.trim()),
+    passengerNames: form.passengerNames.map(normaliseText),
+    startLocation: form.startLocation,
+    spotLocation: form.spotLocation,
   }
 }

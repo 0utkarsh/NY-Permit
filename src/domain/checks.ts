@@ -1,11 +1,15 @@
 // Early warnings shown next to a field as soon as it is filled in. Every threshold comes
-// from the server's limits; when they are not known, that check is left to the server.
+// from the server's limits; when they are not known, a check uses the pilot district's default
+// or is left to the server.
 // The server decides: it checks everything again when the application is submitted.
 import type { PicnicLimits } from '../api/types.ts'
-import { OVER_MAXIMUM } from './driveTime.ts'
+import { maxPassengers, unpaidChallansBlock } from './district.ts'
+import { DEFAULT_DRIVE_BOUNDARIES, driveAllowance } from './driveTime.ts'
 import { formatDay, isCompleteDay, istDayAndTime, istInstant } from './format.ts'
 import type { DetailStep, FieldError, FormState } from './form.ts'
 import { CATEGORY_LABELS } from './labels.ts'
+import { asksCover, licenceRules } from './licence.ts'
+import { normaliseText, tooManyPassengersMessage, validityLimitProblem } from './validation.ts'
 
 type Findings = (FieldError | null)[]
 
@@ -93,25 +97,16 @@ function lateReturnProblem(form: FormState, limits: PicnicLimits | null): string
     : null
 }
 
-function shortTripProblem(form: FormState): string | null {
+function shortTripProblem(form: FormState, limits: PicnicLimits | null): string | null {
   const drive = countOf(form.driveMinutes)
   if (drive === null || !CLOCK.test(form.departureTime) || !CLOCK.test(form.returnTime)) return null
   const soonest = toMinutes(form.departureTime) + 2 * drive
   if (toMinutes(form.returnTime) >= soonest) return null
-  const requirement = `with ${String(drive)} minutes of driving each way`
+  const allowance = driveAllowance(form.driveMinutes, limits ?? DEFAULT_DRIVE_BOUNDARIES) ?? `${String(drive)} minutes`
+  const requirement = `allowing ${allowance} of driving each way`
   return soonest < 24 * 60
     ? `Too soon: ${requirement}, the return must be ${toClock(soonest)} or later.`
     : `Leaving at ${form.departureTime}, there is no time to get back ${requirement}.`
-}
-
-function driveProblem(form: FormState, limits: PicnicLimits | null): string | null {
-  if (limits === null) return null
-  const drive = countOf(form.driveMinutes)
-  const tooLong =
-    form.driveMinutes === OVER_MAXIMUM || (drive !== null && drive > limits.maxDriveMinutes)
-  return tooLong
-    ? `Journeys with more than ${String(limits.maxDriveMinutes)} minutes of driving each way are not permitted.`
-    : null
 }
 
 function vehicleFindings({ vehicle, challans }: FormState, limits: PicnicLimits | null): Findings {
@@ -130,10 +125,9 @@ function vehicleFindings({ vehicle, challans }: FormState, limits: PicnicLimits 
         : null,
     ]),
     finding('challans.unpaid', [
-      unpaid !== null && onRecord !== null && unpaid > onRecord
-        ? 'Unpaid challans cannot be more than the challans on record.'
+      unpaid !== null && unpaid > 0 && unpaidChallansBlock(limits)
+        ? 'Every unpaid challan must be paid before you can apply.'
         : null,
-      unpaid !== null && unpaid > 0 ? 'Every unpaid challan must be paid before you can apply.' : null,
     ]),
   ]
 }
@@ -159,7 +153,7 @@ export interface SeatCount {
 export function seatCount(form: FormState, crewTakesSeats: boolean): SeatCount {
   const passengers = form.passengerNames.length
   const driver = crewTakesSeats ? 1 : 0
-  const handyman = crewTakesSeats && form.handymanName.trim() !== '' ? 1 : 0
+  const handyman = crewTakesSeats && normaliseText(form.handymanName) !== '' ? 1 : 0
   return {
     passengers,
     driver,
@@ -180,11 +174,13 @@ export function describeSeats(seats: SeatCount): string {
 }
 
 function passengerFindings(form: FormState, limits: PicnicLimits | null): Findings {
-  if (limits === null) return []
-  const seats = seatCount(form, limits.crewTakesSeats)
+  const most = maxPassengers(limits)
+  const extra = form.passengerNames.length - most
+  const seats = limits === null ? null : seatCount(form, limits.crewTakesSeats)
   return [
+    finding('addPassenger', [extra > 0 ? tooManyPassengersMessage(extra, most) : null]),
     finding('seats', [
-      seats.capacity !== null && seats.total > seats.capacity
+      seats !== null && seats.capacity !== null && seats.total > seats.capacity
         ? `Too many people for this vehicle: ${describeSeats(seats)} need ${String(seats.total)} seats, and it has ${String(seats.capacity)}.`
         : null,
     ]),
@@ -195,14 +191,15 @@ const FINDINGS: Record<DetailStep, (form: FormState, limits: PicnicLimits | null
   trip: (form, limits) => [
     finding('travelDate', [travelDateProblem(form, limits)]),
     finding('departureTime', [departureProblem(form, limits)]),
-    finding('returnTime', [lateReturnProblem(form, limits), shortTripProblem(form)]),
-    finding('driveMinutes', [driveProblem(form, limits)]),
+    finding('returnTime', [lateReturnProblem(form, limits), shortTripProblem(form, limits)]),
   ],
   vehicle: vehicleFindings,
-  driver: ({ driver }) =>
-    DISQUALIFYING.map(([key, answer, message]) =>
-      finding(`driver.${key}`, [driver[key] === answer ? message : null]),
-    ),
+  driver: ({ driver, vehicle }, limits) => {
+    const coverAsked = asksCover(licenceRules(limits), vehicle.category, driver.licenceClass, driver.licenceClassOther)
+    return DISQUALIFYING.map(([key, answer, message]) =>
+      finding(`driver.${key}`, [driver[key] === answer && (coverAsked || key !== 'licenceClassCovers') ? message : null]),
+    )
+  },
   passengers: passengerFindings,
 }
 
@@ -214,9 +211,17 @@ export function ruleWarnings(
   return FINDINGS[step](form, limits).filter((item) => item !== null)
 }
 
-/** The message for a validity date that runs out before the trip. */
+/** The message for a validity date that runs out before the trip, or is too far ahead. */
 export function validityProblem(validUntil: string, travelDate: string): string | null {
-  return isCompleteDay(validUntil) && validUntil < travelDate
+  if (!isCompleteDay(validUntil)) return null
+  return validUntil < travelDate
     ? `This runs out before the travel date, ${formatDay(travelDate)}. The document must still be valid that day.`
-    : null
+    : validityLimitProblem(validUntil, travelDate)
+}
+
+/** What the photos step asks for a saved photo that has to be replaced. */
+export function replacementMessage(label: string, validUntil: string | null | undefined, travelDate: string): string {
+  return validityLimitProblem(validUntil ?? '', travelDate) === null
+    ? `${label}: upload a photo of one that is valid on the travel date.`
+    : `${label}: check the year in the valid-until date, then upload the photo again.`
 }

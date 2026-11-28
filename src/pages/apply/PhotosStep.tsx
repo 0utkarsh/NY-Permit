@@ -3,10 +3,12 @@ import type { Application, PermitDocumentType, RuleFailure } from '../../api/typ
 import { ActionBar } from '../../components/ActionBar.tsx'
 import { ErrorSummary } from '../../components/ErrorSummary.tsx'
 import { SavedProblems } from '../../components/SavedProblems.tsx'
-import { validityProblem } from '../../domain/checks.ts'
+import { replacementMessage, validityProblem } from '../../domain/checks.ts'
+import { formatDay } from '../../domain/format.ts'
 import { DOCUMENT_LABELS } from '../../domain/labels.ts'
 import { documentOf, isMissingPhoto, type RuleStep } from '../../domain/serverRules.ts'
 import { DocumentCard } from './DocumentCard.tsx'
+import { Icon } from './Icon.tsx'
 
 interface PhotosStepProps {
   application: Application
@@ -58,29 +60,42 @@ export function PhotosStep(props: PhotosStepProps) {
       return [{ field: `${type}.photo`, message: `${label}: a photo is chosen but not uploaded. Upload it or discard it.` }]
     }
     return needsAttention(type)
-      ? [{ field: `${type}.validUntil`, message: `${label}: upload a photo of one that is valid on the travel date.` }]
+      ? [{ field: `${type}.validUntil`, message: replacementMessage(label, documentFor(type)?.validUntil, travelDate) }]
       : []
   })
   const uploadedCount = required.filter((type) => documentFor(type) !== undefined).length
+  const total = required.length
+  const all = total > 0 && uploadedCount === total
 
   return (
     <>
       <SavedProblems
-        title="The server found problems with your saved details"
+        title="We found problems with your saved details"
         note="Fix these first: your application cannot be submitted while they remain."
         failures={elsewhere}
         onEdit={onEdit}
       />
-      <div className="card">
-        <p>
-          Upload a clear photo of each document, as <strong>JPG or PNG</strong>. PDF files are not
-          accepted yet. Large photos are made smaller on your device before upload.
-        </p>
-        <p className="mt-3 mb-1 font-semibold" aria-live="polite">
-          {uploadedCount} of {required.length} photos uploaded
-        </p>
-        <progress className="meter" max={required.length} value={uploadedCount} aria-label="Photos uploaded" />
-      </div>
+      <section className="card" aria-label="Photo upload progress">
+        <div className="flex items-start gap-3">
+          <span aria-hidden="true" className="icon-tile icon-tile-brand">
+            <Icon name="camera" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-lg font-semibold text-slate-900" aria-live="polite">
+              {all
+                ? `All ${String(total)} photos uploaded`
+                : `${String(uploadedCount)} of ${String(total)} photos uploaded`}
+            </p>
+            <progress className="meter mt-2" max={total} value={uploadedCount} aria-label="Photos uploaded" />
+          </div>
+        </div>
+        <ul className="mt-4 list-disc space-y-1.5 pl-5 text-sm text-slate-700 marker:text-slate-400">
+          <li>JPG or PNG. PDF files are not accepted yet.</li>
+          <li>The whole document, flat and in good light, so all the text can be read.</li>
+          <li>Each document must still be valid on {formatDay(travelDate)}.</li>
+          <li>Large photos are made smaller on your device before upload.</li>
+        </ul>
+      </section>
       <div className="mt-4 space-y-4">
         {required.map((documentType) => (
           <DocumentCard
@@ -101,11 +116,12 @@ export function PhotosStep(props: PhotosStepProps) {
       <ErrorSummary errors={attempt > 0 ? blocking : []} attempt={attempt} />
       <ActionBar>
         <button type="button" className="btn btn-secondary" disabled={busy} onClick={onBack}>
+          <Icon name="chevronLeft" />
           Back
         </button>
         <button
           type="button"
-          className="btn btn-primary action-main"
+          className={`btn action-main ${pending.size > 0 ? 'btn-primary-outline' : 'btn-primary'}`}
           disabled={busy}
           onClick={() => {
             if (blocking.length > 0) setAttempt((count) => count + 1)
@@ -113,6 +129,7 @@ export function PhotosStep(props: PhotosStepProps) {
           }}
         >
           Continue to review
+          <Icon name="chevronRight" />
         </button>
       </ActionBar>
     </>

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { PicnicLimits } from '../src/api/types.ts'
-import { ruleWarnings, seatCount, validityProblem } from '../src/domain/checks.ts'
+import { replacementMessage, ruleWarnings, seatCount, validityProblem } from '../src/domain/checks.ts'
 import { istDayAndTime } from '../src/domain/format.ts'
 import { emptyForm, stepProblems, type DetailStep, type FormState } from '../src/domain/form.ts'
+import { OTHER_LICENCE } from '../src/domain/licence.ts'
+import { MESSAGES } from '../src/domain/validation.ts'
 import {
   documentOf,
   failuresFor,
@@ -107,13 +109,15 @@ test('the return must leave room for the drive both ways, with or without limits
   const short = trip('2027-02-01', '08:00', '09:59', '60')
   assert.match(messages('trip', short, null).returnTime ?? '', /must be 10:00 or later/)
   assert.equal(messages('trip', trip('2027-02-01', '08:00', '10:00', '60'), null).returnTime, undefined)
+  assert.match(messages('trip', short, null).returnTime ?? '', /allowing up to 60 minutes of driving/)
+  const long = messages('trip', trip('2027-02-01', '08:00', '10:00', '76')).returnTime ?? ''
+  assert.match(long, /allowing more than 75 minutes of driving each way, the return must be 10:32 or later/)
 })
 
-test("driving beyond the server's maximum is refused, including the choice that says so", () => {
-  for (const drive of ['76', 'over']) {
-    assert.match(messages('trip', trip('', '', '', drive)).driveMinutes ?? '', /more than 75 minutes/)
+test("driving beyond the server's maximum only warns: it never stops the step", () => {
+  for (const drive of ['75', '76', '120']) {
+    assert.equal(messages('trip', trip('', '', '', drive)).driveMinutes, undefined)
   }
-  assert.equal(messages('trip', trip('', '', '', '75')).driveMinutes, undefined)
 })
 
 test('excluded vehicle types and challans follow the server limits', () => {
@@ -125,14 +129,34 @@ test('excluded vehicle types and challans follow the server limits', () => {
   assert.deepEqual(Object.keys(messages('vehicle', vehicle('CAR', '5', '0'))), ['vehicle.category', 'challans.onRecord'])
   assert.deepEqual(messages('vehicle', vehicle('TRUCK', '4', '0')), {})
   assert.match(messages('vehicle', vehicle('BUS', '1', '1'))['challans.unpaid'] ?? '', /must be paid/)
-  assert.match(messages('vehicle', vehicle('BUS', '1', '2'))['challans.unpaid'] ?? '', /cannot be more than/)
   assert.deepEqual(Object.keys(messages('vehicle', vehicle('CAR', '9', '1'), null)), ['challans.unpaid'])
+})
+
+test('unpaid challans warn only while the district requires none; more than on record is a form problem', () => {
+  const unpaid = form((draft) => {
+    draft.vehicle.category = 'BUS'
+    draft.challans = { onRecord: '1', unpaid: '1', unpaidAmount: '500' }
+  })
+  assert.match(messages('vehicle', unpaid, { ...LIMITS, requireZeroUnpaidChallans: true })['challans.unpaid'] ?? '', /must be paid/)
+  assert.deepEqual(messages('vehicle', unpaid, { ...LIMITS, requireZeroUnpaidChallans: false }), {})
+  const tooMany = form((draft) => {
+    draft.challans = { onRecord: '1', unpaid: '2', unpaidAmount: '500' }
+  })
+  const unpaidProblem = (limits: PicnicLimits) =>
+    stepProblems('vehicle', tooMany, ruleWarnings('vehicle', tooMany, limits)).find(
+      (problem) => problem.field === 'challans.unpaid',
+    )?.message
+  assert.deepEqual(messages('vehicle', tooMany, { ...LIMITS, requireZeroUnpaidChallans: false }), {})
+  assert.equal(unpaidProblem({ ...LIMITS, requireZeroUnpaidChallans: false }), MESSAGES.unpaidOverRecord)
+  assert.equal(unpaidProblem(LIMITS), MESSAGES.unpaidOverRecord)
 })
 
 test('each disqualifying driver declaration is flagged, and a good set is not', () => {
   const declare = (good: boolean) =>
     form((draft) => {
       Object.assign(draft.driver, {
+        licenceClass: OTHER_LICENCE,
+        licenceClassOther: 'E-RICKSHAW',
         licenceClassCovers: good,
         suspended: !good,
         recentConviction: !good,
@@ -142,6 +166,39 @@ test('each disqualifying driver declaration is flagged, and a good set is not', 
     })
   assert.equal(ruleWarnings('driver', declare(false), null).length, 5)
   assert.deepEqual(ruleWarnings('driver', declare(true), null), [])
+})
+
+test('a hidden answer about the licence covering the vehicle is not warned about', () => {
+  const mapped = form((draft) => {
+    draft.vehicle.category = 'SUV_VAN'
+    Object.assign(draft.driver, { licenceClass: 'LMV', licenceClassCovers: false })
+  })
+  assert.deepEqual(messages('driver', mapped, null), {})
+  assert.deepEqual(messages('driver', mapped, { ...LIMITS, licenceClasses: ['LMV'], licenceClassesByCategory: {} }), {
+    'driver.licenceClassCovers': "The driver's licence must cover this vehicle.",
+  })
+  const unchosen = form((draft) => {
+    draft.driver.licenceClassCovers = false
+  })
+  assert.deepEqual(messages('driver', unchosen), {})
+})
+
+test('more passengers than the limit block the step, with the default limit when there are no limits', () => {
+  const listed = (count: number) =>
+    form((draft) => {
+      draft.leaderName = 'Ananya Das'
+      draft.passengerNames = Array.from({ length: count }, (_, row) => (row === 0 ? 'Ananya Das' : 'Bo'))
+    })
+  const small = { ...LIMITS, maxPassengers: 3 }
+  assert.equal(messages('passengers', listed(3), small).addPassenger, undefined)
+  assert.equal(messages('passengers', listed(4), small).addPassenger, 'Remove 1 name: you can list up to 3 passengers.')
+  assert.equal(messages('passengers', listed(80), null).addPassenger, undefined)
+  assert.equal(messages('passengers', listed(82), null).addPassenger, 'Remove 2 names: you can list up to 80 passengers.')
+  const over = listed(4)
+  assert.deepEqual(
+    stepProblems('passengers', over, ruleWarnings('passengers', over, small)).map((problem) => problem.field),
+    ['addPassenger'],
+  )
 })
 
 test('the driver and handyman take seats only when the server says they do', () => {
@@ -154,6 +211,9 @@ test('the driver and handyman take seats only when the server says they do', () 
   assert.match(messages('passengers', group).seats ?? '', /the driver \+ the handyman need 5 seats.*has 4/)
   assert.deepEqual(messages('passengers', group, { ...LIMITS, crewTakesSeats: false }), {})
   assert.deepEqual(messages('passengers', group, null), {})
+  group.handymanName = `${String.fromCodePoint(0x200b)} ${String.fromCodePoint(0x200e)}`
+  assert.equal(seatCount(group, true).handyman, 0)
+  assert.equal(seatCount(group, true).total, 4)
 })
 
 test('a document that runs out before the travel date is flagged; on the day is fine', () => {
@@ -162,15 +222,53 @@ test('a document that runs out before the travel date is flagged; on the day is 
   assert.equal(validityProblem('', '2027-02-01'), null)
 })
 
-test('problems come in page order, a warning replacing the plainer message', () => {
-  const draft = trip('2027-01-04', '', '', 'over')
+test('a validity date more than 30 years after the trip is taken for a mistyped year', () => {
+  assert.equal(validityProblem('2057-02-01', '2027-02-01'), null)
+  assert.equal(validityProblem('2057-02-02', '2027-02-01'), MESSAGES.validityTooFar)
+  assert.equal(validityProblem('2207-02-01', '2027-02-01'), MESSAGES.validityTooFar)
+  // A year still being typed is not judged.
+  assert.equal(validityProblem('0002-02-01', '2027-02-01'), null)
+})
+
+test('a saved photo to replace asks for the year to be checked when its date is too far ahead', () => {
+  assert.equal(
+    replacementMessage('RC', '2207-02-01', '2027-02-01'),
+    'RC: check the year in the valid-until date, then upload the photo again.',
+  )
+  for (const validUntil of ['2027-01-31', '2057-02-01', null, undefined]) {
+    assert.equal(
+      replacementMessage('RC', validUntil, '2027-02-01'),
+      'RC: upload a photo of one that is valid on the travel date.',
+    )
+  }
+})
+
+test("problems come in page order, a field's own problem before its warning", () => {
+  const draft = trip('2027-01-04', '', '', '')
   const problems = stepProblems('trip', draft, ruleWarnings('trip', draft, LIMITS))
   assert.deepEqual(
     problems.slice(0, 5).map((problem) => problem.field),
     ['leaderName', 'travelDate', 'departureTime', 'returnTime', 'driveMinutes'],
   )
   assert.match(problems[1]?.message ?? '', /Too soon/)
-  assert.match(problems[4]?.message ?? '', /not permitted/)
+  assert.equal(problems[4]?.message, 'Choose how long the drive takes, one way.')
+  const leaderMessages = (leaderName: string) =>
+    stepProblems('trip', { ...draft, leaderName }, [{ field: 'leaderName', message: 'warning' }])
+      .filter((problem) => problem.field === 'leaderName')
+      .map((problem) => problem.message)
+  assert.deepEqual(leaderMessages(''), ["Enter the group leader's name."])
+  assert.deepEqual(leaderMessages('A'), [MESSAGES.personName])
+  assert.deepEqual(leaderMessages('Ananya Das'), ['warning'])
+  const unpaid = (onRecord: string, unpaidCount: string) => {
+    const vehicle = form((change) => {
+      change.challans = { onRecord, unpaid: unpaidCount, unpaidAmount: '500' }
+    })
+    return stepProblems('vehicle', vehicle, ruleWarnings('vehicle', vehicle, LIMITS)).find(
+      (problem) => problem.field === 'challans.unpaid',
+    )?.message
+  }
+  assert.equal(unpaid('1', '2'), 'Unpaid challans cannot be more than challans on record.')
+  assert.equal(unpaid('1', '1'), 'Every unpaid challan must be paid before you can apply.')
   const seats = stepProblems('passengers', emptyForm(), [{ field: 'seats', message: 'full' }])
   assert.deepEqual(seats.map((problem) => problem.field), ['passengerNames.0', 'seats'])
 })
@@ -189,4 +287,7 @@ test('server failures are placed on the steps that can fix them', () => {
   assert.equal(readableMessage(expired), 'Registration certificate (RC): not valid on the travel date.')
   assert.equal(messageOnCard(expired), 'Not valid on the travel date.')
   assert.equal(readableMessage(failure('DUPLICATE', 'As sent.')), 'As sent.')
+  const aadhaar = failure('DOCUMENT_MISSING', 'DRIVER_AADHAAR: photo is missing.')
+  assert.equal(documentOf(aadhaar), 'DRIVER_AADHAAR')
+  assert.equal(readableMessage(aadhaar), "Driver's Aadhaar (masked): photo is missing.")
 })

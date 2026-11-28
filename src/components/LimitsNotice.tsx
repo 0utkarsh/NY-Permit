@@ -8,12 +8,14 @@ export function LimitsNotice({ failure, onRetry }: LimitsNoticeProps) {
   if (failure === null) return null
   return (
     <div className="alert alert-info" role="status">
+      <p className="font-semibold">Some checks are not available right now</p>
       <p>
-        The current permit limits could not be loaded, so some problems will only show when the
-        server checks your application. You can carry on. ({failure})
+        We could not load the current permit rules, so some problems will only show when we check your
+        application. You can carry on.
       </p>
-      <button type="button" className="link" onClick={onRetry}>
-        Load the limits again
+      <p className="mt-1 text-sm">({failure})</p>
+      <button type="button" className="btn btn-secondary mt-3" onClick={onRetry}>
+        Try again
       </button>
     </div>
   )

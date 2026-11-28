@@ -1,8 +1,18 @@
-import { Card } from '../../components/Card.tsx'
-import { SelectField, TextField, YesNoField } from '../../components/fields.tsx'
+import { RadioField, SelectField, TextField, YesNoField } from '../../components/fields.tsx'
+import { unpaidChallansBlock } from '../../domain/district.ts'
 import type { FormState } from '../../domain/form.ts'
 import { CATEGORY_LABELS, USAGE_LABELS } from '../../domain/labels.ts'
+import {
+  digitsIn,
+  FIELD_LIMITS,
+  normaliseRegistration,
+  registrationProblem,
+  savedAs,
+} from '../../domain/validation.ts'
+import { RuleNote } from './RuleNote.tsx'
+import { SavedAs, savedAsId } from './SavedAs.tsx'
 import type { StepProps } from './stepProps.ts'
+import { StepSection } from './StepSection.tsx'
 
 type Vehicle = FormState['vehicle']
 type Challans = FormState['challans']
@@ -35,18 +45,32 @@ export function VehicleStep({ form, errorFor, onChange, limits: { limits } }: St
     value: form.challans[key],
     error: errorFor(`challans.${key}`),
     inputMode: 'numeric' as const,
-    maxLength: 9,
+    maxLength: digitsIn(key === 'unpaidAmount' ? FIELD_LIMITS.unpaidAmount.max : FIELD_LIMITS.challans.max),
     onChange: (value: string) => {
       onChange((current) => ({ ...current, challans: { ...current.challans, [key]: value } }))
     },
   })
 
   const excluded = limits?.excludedVehicleCategories.map((category) => CATEGORY_LABELS[category])
+  const registration = form.vehicle.registrationNo
+  const savedRegistration = savedAs(registration, normaliseRegistration(registration), registrationProblem(registration))
 
   return (
     <>
-      <Card title="Vehicle">
-        <TextField {...bind('registrationNo')} label="Vehicle registration number" autoCapitalize="characters" maxLength={24} />
+      <StepSection title="The vehicle" icon="bus" intro="Copy these from the registration certificate (RC).">
+        <div className="sm:[&_.input]:max-w-xs">
+          <TextField
+            {...bind('registrationNo')}
+            label="Vehicle registration number"
+            hint="Like AS01BC1234, or 22BH1234AB for a BH-series vehicle."
+            autoCapitalize="characters"
+            spellCheck={false}
+            maxLength={FIELD_LIMITS.typedNumber}
+            describedById={savedRegistration === null ? undefined : savedAsId('vehicle.registrationNo')}
+          >
+            <SavedAs name="vehicle.registrationNo" saved={savedRegistration} />
+          </TextField>
+        </div>
         <SelectField
           name="vehicle.category"
           label="Type of vehicle"
@@ -57,10 +81,18 @@ export function VehicleStep({ form, errorFor, onChange, limits: { limits } }: St
           value={form.vehicle.category}
           error={errorFor('vehicle.category')}
           onChange={(value) => {
-            set('category', value)
+            onChange((current) =>
+              value === current.vehicle.category
+                ? current
+                : {
+                    ...current,
+                    vehicle: { ...current.vehicle, category: value },
+                    driver: { ...current.driver, licenceClassCovers: null },
+                  },
+            )
           }}
         />
-        <SelectField
+        <RadioField
           name="vehicle.usage"
           label="How the vehicle is used"
           options={USAGE_LABELS}
@@ -70,44 +102,78 @@ export function VehicleStep({ form, errorFor, onChange, limits: { limits } }: St
             set('usage', value)
           }}
         />
-        <TextField
-          {...bind('seatingCapacity')}
-          label="Registered seating capacity"
-          hint={`As on the registration certificate.${limits?.crewTakesSeats ? ' Passengers, driver and any handyman must all fit.' : ''}`}
-          inputMode="numeric"
-          maxLength={3}
-        />
-      </Card>
+        <div className="[&_.input]:max-w-40">
+          <TextField
+            {...bind('seatingCapacity')}
+            label="Registered seating capacity"
+            hint={`As on the registration certificate.${limits?.crewTakesSeats ? ' Passengers, driver and any handyman must all fit.' : ''}`}
+            inputMode="numeric"
+            maxLength={digitsIn(FIELD_LIMITS.seatingCapacity.max)}
+          />
+        </div>
+      </StepSection>
 
-      <Card title="Owner">
-        <TextField {...bind('ownerName')} label="Vehicle owner's name" maxLength={80} />
+      <StepSection
+        title="The owner"
+        icon="idCard"
+        intro="The owner confirms this application with an OTP sent to their mobile when you submit."
+      >
         <TextField
-          {...bind('ownerMobileNumber')}
-          label="Vehicle owner's mobile number"
-          hint="10 digits. The owner receives an OTP when you submit."
-          type="tel"
-          inputMode="numeric"
-          maxLength={10}
+          {...bind('ownerName')}
+          label="Vehicle owner's name"
+          hint="As on the RC. This can be a firm."
+          autoCapitalize="words"
+          spellCheck={false}
+          maxLength={FIELD_LIMITS.ownerName.max}
         />
-      </Card>
+        <div className="sm:[&_.input]:max-w-xs">
+          <TextField
+            {...bind('ownerMobileNumber')}
+            label="Vehicle owner's mobile number"
+            hint="10 digits, like 9876543210."
+            type="tel"
+            inputMode="numeric"
+            maxLength={FIELD_LIMITS.typedMobile}
+          />
+        </div>
+      </StepSection>
 
-      <Card title="Certificates this vehicle needs">
-        <p className="hint mb-3">For each "Yes", you will upload a photo.</p>
+      <StepSection
+        title="Certificates this vehicle needs"
+        icon="shield"
+        intro="For each Yes, you upload a photo of the certificate in step 5."
+      >
         <YesNoField {...question('fitnessRequired')} label="Does this vehicle need a fitness certificate?" />
         <YesNoField {...question('permitRequired')} label="Does this vehicle need a vehicle permit?" />
         <YesNoField {...question('speedLimiterRequired')} label="Does this vehicle need a speed limiter?" />
-      </Card>
+      </StepSection>
 
-      <Card title="Challans on this vehicle">
-        <p className="hint mb-3">
-          {limits === null
-            ? 'Enter 0 if there are none.'
-            : `There must be no unpaid challan, and fewer than ${String(limits.blockingChallanCount)} on record. Enter 0 if there are none.`}
-        </p>
-        <TextField {...challan('onRecord')} label="Challans on record, paid and unpaid" />
-        <TextField {...challan('unpaid')} label="Unpaid challans" />
-        <TextField {...challan('unpaidAmount')} label="Total unpaid amount, in rupees" />
-      </Card>
+      <StepSection title="Challans on this vehicle" icon="receipt" intro="Enter 0 if there are none.">
+        {limits !== null && (
+          <RuleNote>
+            To get a permit, the vehicle must have{' '}
+            {unpaidChallansBlock(limits) && (
+              <>
+                <strong>no unpaid challans</strong> and{' '}
+              </>
+            )}
+            <strong>fewer than {limits.blockingChallanCount}</strong> challans on record, paid or unpaid.
+          </RuleNote>
+        )}
+        <div className="[&_.input]:max-w-40">
+          <TextField {...challan('onRecord')} label="Challans on record, paid and unpaid" />
+        </div>
+        <div className="[&_.input]:max-w-40">
+          <TextField {...challan('unpaid')} label="Unpaid challans" />
+        </div>
+        <div className="[&_.input]:max-w-60">
+          <TextField
+            {...challan('unpaidAmount')}
+            label="Total unpaid amount, in rupees"
+            hint="Whole rupees with no commas, like 1500."
+          />
+        </div>
+      </StepSection>
     </>
   )
 }

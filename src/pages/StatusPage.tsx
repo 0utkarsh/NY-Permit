@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Link, Navigate, useLocation } from 'react-router'
+import { useId, useState } from 'react'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router'
 import { messageOf } from '../api/client.ts'
 import type { Application, PermitStatus } from '../api/types.ts'
 import { useSession } from '../auth/sessionContext.ts'
@@ -10,15 +10,133 @@ import { Facts } from '../components/Facts.tsx'
 import { PageHeading } from '../components/PageHeading.tsx'
 import { ResourceView } from '../components/ResourceView.tsx'
 import { StatusBadge } from '../components/StatusBadge.tsx'
+import { StatusNextSteps, type NextStep } from '../components/StatusNextSteps.tsx'
+import { StatusTimeline, type TimelineStep } from '../components/StatusTimeline.tsx'
 import { useApplication } from '../components/useApplication.ts'
+import { useLimits } from '../components/useLimits.ts'
+import { CHANGE_WARNING, changeState, lockedMessage } from '../domain/changes.ts'
+import { earliestTravelDate } from '../domain/district.ts'
 import { formatDay, formatInstant } from '../domain/format.ts'
-import { DC_NOTE } from '../domain/labels.ts'
+import { DC_NOTE, REVIEWING_OFFICER } from '../domain/labels.ts'
+import { Icon } from './apply/Icon.tsx'
 
-const WHAT_NEXT: Record<Exclude<PermitStatus, 'DRAFT'>, string> = {
-  SUBMITTED: 'An official has to decide it. Come back to this page to see the decision.',
-  APPROVED: 'Open the pass, print it and carry it on the trip.',
-  REJECTED: 'Travel is not permitted on this application.',
-  WITHDRAWN: 'Travel is not permitted on this application.',
+type Decided = Exclude<PermitStatus, 'DRAFT'>
+
+const HEADLINES: Record<Decided, string> = {
+  SUBMITTED: 'Your application is being reviewed',
+  APPROVED: 'Your trip is approved',
+  REJECTED: 'Your application was not approved',
+  WITHDRAWN: 'This application was withdrawn',
+}
+
+const BANDS: Record<Decided, string> = {
+  SUBMITTED: 'border-brand-100 bg-brand-50',
+  APPROVED: 'border-green-200 bg-green-50',
+  REJECTED: 'border-red-200 bg-red-50',
+  WITHDRAWN: 'border-amber-200 bg-amber-50',
+}
+
+const hasDecision = (application: Application) =>
+  (application.decidedAt ?? null) !== null || (application.decisionReason ?? null) !== null
+
+function meaningOf(status: Decided, application: Application): string {
+  const trip = application.details.picnic
+  switch (status) {
+    case 'SUBMITTED':
+      return 'You do not need to do anything now. The decision will appear on this page.'
+    case 'APPROVED':
+      return trip === null
+        ? 'Print the pass and carry it in the vehicle.'
+        : `You can travel on ${formatDay(trip.travelDate)}. Print the pass and carry it in the vehicle.`
+    case 'REJECTED':
+      return (application.decisionReason ?? null) === null
+        ? 'Travel is not permitted on this application.'
+        : 'Travel is not permitted on this application. The reason is given below.'
+    case 'WITHDRAWN':
+      return 'Travel is not permitted on this application.'
+  }
+}
+
+function timelineOf(status: Decided, application: Application): TimelineStep[] {
+  const decidedAt = application.decidedAt ?? null
+  const reviewer = application.approvalLevel === 'DC' ? 'the District Commissioner' : `the ${REVIEWING_OFFICER}`
+  const start: TimelineStep[] = [
+    { title: 'Draft saved', state: 'done' },
+    { title: 'Submitted', state: 'done', detail: 'Confirmed with OTPs from you and the vehicle owner' },
+  ]
+  const decision: TimelineStep[] = hasDecision(application)
+    ? [{ title: 'Decision made', state: 'done', at: decidedAt }]
+    : []
+  switch (status) {
+    case 'SUBMITTED':
+      return [
+        ...start,
+        { title: 'Under review', state: 'current', detail: `With ${reviewer}` },
+        { title: 'Decision', state: 'upcoming', detail: 'Shown here when it is made' },
+      ]
+    case 'APPROVED':
+      return [...start, { title: 'Approved', state: 'done', tone: 'good', at: decidedAt }]
+    case 'REJECTED':
+      return [...start, { title: 'Rejected', state: 'done', tone: 'bad', at: decidedAt }]
+    case 'WITHDRAWN':
+      return [...start, ...decision, { title: 'Withdrawn', state: 'done', tone: 'warn' }]
+  }
+}
+
+function nextStepsOf(status: Decided, application: Application): NextStep[] {
+  const trip = application.details.picnic
+  switch (status) {
+    case 'SUBMITTED':
+      return [
+        application.approvalLevel === 'DC'
+          ? { title: 'District Commissioner review', body: DC_NOTE }
+          : {
+              title: `${REVIEWING_OFFICER} review`,
+              body: `The ${REVIEWING_OFFICER} checks the trip details and the document photos.`,
+            },
+        {
+          title: 'Decision',
+          body: 'The decision appears on this page as soon as it is made. Check back well before your travel date.',
+        },
+        { title: 'If it is approved', body: 'You print a pass with a QR code and carry it in the vehicle.' },
+      ]
+    case 'APPROVED':
+      return [
+        {
+          title: 'Print the pass',
+          body: 'Print it at 100% scale ("Actual size"), not "Fit to page", so that the QR code can be scanned.',
+        },
+        {
+          title: 'Put it inside the windscreen',
+          body: 'Paste it where it can be seen from outside. Checkpoints scan its QR code.',
+        },
+        {
+          title: 'Travel as planned',
+          body: `${trip === null ? 'Travel' : `Travel on ${formatDay(trip.travelDate)}`} and keep to the times printed on the pass.`,
+        },
+      ]
+    case 'REJECTED':
+      return [
+        ...((application.decisionReason ?? null) === null
+          ? []
+          : [{ title: 'Read the reason', body: 'It explains why the trip was not approved.' }]),
+        { title: 'This application is closed', body: 'It cannot be changed or used for the trip.' },
+        {
+          title: 'Apply again if you can fix the problem',
+          body: 'Start a new application with the problem put right. It is checked again from the start.',
+        },
+      ]
+    case 'WITHDRAWN':
+      return [
+        {
+          title: 'This application is closed',
+          body: hasDecision(application)
+            ? 'Any pass printed for it is no longer valid.'
+            : 'It will not be decided.',
+        },
+        { title: 'Apply again to travel', body: 'Start a new application if the trip goes ahead after all.' },
+      ]
+  }
 }
 
 function Decision({ application }: { application: Application }) {
@@ -26,30 +144,108 @@ function Decision({ application }: { application: Application }) {
   if (decisionReason === null || decisionReason === undefined) return null
   return (
     <Card title={status === 'WITHDRAWN' ? 'Decision made before withdrawal' : 'Reason for the decision'}>
-      <p className="break-words whitespace-pre-wrap">{decisionReason}</p>
+      <blockquote
+        className={`rounded-lg border-l-4 bg-slate-50 px-4 py-3 break-words whitespace-pre-wrap text-slate-800 ${
+          status === 'REJECTED' ? 'border-red-600' : 'border-slate-300'
+        }`}
+      >
+        {decisionReason}
+      </blockquote>
       {decidedAt !== null && decidedAt !== undefined && (
-        <p className="hint mt-2">Decided on {formatInstant(decidedAt)}</p>
+        <p className="hint mt-3">
+          Decided on <time dateTime={decidedAt}>{formatInstant(decidedAt)}</time>
+        </p>
       )}
     </Card>
   )
 }
 
-interface StatusViewProps {
-  application: Application
-  justWithdrawn: boolean
-  onWithdrawn: () => void
+/** The confirmation straight after submitting, with the reference to keep. */
+function SubmittedPanel({ referenceNo }: { referenceNo: string }) {
+  return (
+    <div role="status" className="rounded-xl bg-green-700 px-5 py-6 text-center text-white sm:px-8 sm:py-8">
+      <h2 className="text-2xl font-bold sm:text-3xl">Application submitted</h2>
+      <p className="mt-3">Your reference number</p>
+      <p className="text-2xl font-bold tracking-wide break-words sm:text-3xl">{referenceNo}</p>
+      <p className="mt-3 text-green-50">Keep it for your records.</p>
+    </div>
+  )
 }
 
-function StatusView({ application, justWithdrawn, onWithdrawn }: StatusViewProps) {
+function StatusSummary({ status, application }: { status: Decided; application: Application }) {
+  const headline = useId()
+  return (
+    <section aria-labelledby={headline} className="card overflow-hidden p-0 sm:p-0">
+      <div className={`border-b px-5 py-5 sm:px-6 ${BANDS[status]}`}>
+        <StatusBadge status={status} />
+        <h2 id={headline} className="mt-3 text-xl leading-snug font-bold text-slate-900 sm:text-2xl">
+          {HEADLINES[status]}
+        </h2>
+        <p className="mt-1 text-slate-700">{meaningOf(status, application)}</p>
+        {status === 'APPROVED' && (
+          <Link
+            className="btn btn-primary mt-4 w-full sm:w-auto"
+            to={`/applications/${application.applicationId}/pass`}
+          >
+            View and print the pass
+          </Link>
+        )}
+      </div>
+      <div className="px-5 py-5 sm:px-6">
+        <h3 className="mb-4 text-sm font-semibold tracking-wide text-slate-600 uppercase">Progress</h3>
+        <StatusTimeline steps={timelineOf(status, application)} />
+      </div>
+    </section>
+  )
+}
+
+/** Why the application can no longer be changed, which depends on the notice period now in force. */
+function LockedNotice({ travelDate, refused }: { travelDate: string | null; refused: boolean }) {
+  const { limits, loading } = useLimits('', 'status')
+  if (loading) return null
+  const message = lockedMessage(travelDate, earliestTravelDate(limits))
+  return refused ? (
+    <Alert tone="error">{message}</Alert>
+  ) : (
+    <p className="callout flex items-start gap-3">
+      <Icon name="info" className="mt-0.5 text-brand-700" />
+      <span>{message}</span>
+    </p>
+  )
+}
+
+interface StatusViewProps {
+  application: Application
+  status: Decided
+  justWithdrawn: boolean
+  onWithdrawn: () => void
+  /** The server's answer when taking the application back to change it failed. */
+  changeRefused: string | null
+  onChangeRefused: (message: string) => void
+}
+
+function StatusView(props: StatusViewProps) {
+  const { application, status, justWithdrawn, onWithdrawn, changeRefused, onChangeRefused } = props
   const { api } = useSession()
   const location = useLocation()
-  const [confirming, setConfirming] = useState(false)
+  const navigate = useNavigate()
+  const withdrawHeading = useId()
+  const changeHeading = useId()
+  const [confirming, setConfirming] = useState<'withdraw' | 'change' | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const { status, applicationId } = application
+  const { applicationId } = application
   const trip = application.details.picnic
+  const change = changeState(application)
   const justSubmitted = status === 'SUBMITTED' && Reflect.get(Object(location.state), 'submitted') === true
+  const canWithdraw = status === 'SUBMITTED' || status === 'APPROVED'
+  const applyAgain =
+    status === 'REJECTED' || status === 'WITHDRAWN' ? (
+      <Link className="btn btn-primary w-full sm:w-auto" to="/apply">
+        Start a new application
+      </Link>
+    ) : undefined
 
   async function withdraw() {
     setBusy(true)
@@ -61,30 +257,32 @@ function StatusView({ application, justWithdrawn, onWithdrawn }: StatusViewProps
       setError(messageOf(failure))
     } finally {
       setBusy(false)
-      setConfirming(false)
+      setConfirming(null)
     }
   }
 
+  async function reopen() {
+    if (trip === null) return
+    setBusy(true)
+    try {
+      await api.updateApplication(applicationId, trip)
+    } catch (failure) {
+      setBusy(false)
+      setConfirming(null)
+      onChangeRefused(messageOf(failure))
+      return
+    }
+    void navigate(`/applications/${applicationId}/edit`, { replace: true, state: { reopened: true } })
+  }
+
   return (
-    <div className="space-y-4">
-      {justSubmitted && (
-        <Alert tone="success">Your application is submitted. Check back here for the decision.</Alert>
-      )}
+    <div className="space-y-6">
+      {justSubmitted && <SubmittedPanel referenceNo={application.referenceNo} />}
       {justWithdrawn && <Alert tone="success">Your application is withdrawn.</Alert>}
-      <div className="card">
-        <StatusBadge status={status} />
-        {status !== 'DRAFT' && <p className="mt-2">{WHAT_NEXT[status]}</p>}
-        {application.approvalLevel === 'DC' && status === 'SUBMITTED' && (
-          <p className="hint mt-2">{DC_NOTE}</p>
-        )}
-        {status === 'APPROVED' && (
-          <Link className="btn btn-primary mt-3 w-full sm:w-auto" to={`/applications/${applicationId}/pass`}>
-            View pass
-          </Link>
-        )}
-      </div>
+      <StatusSummary status={status} application={application} />
       <Decision application={application} />
-      <Card title="Application">
+      <StatusNextSteps steps={nextStepsOf(status, application)} action={applyAgain} />
+      <Card title="Your application">
         <Facts
           items={[
             ['Reference number', application.referenceNo],
@@ -100,24 +298,70 @@ function StatusView({ application, justWithdrawn, onWithdrawn }: StatusViewProps
           ]}
         />
       </Card>
-      {error !== null && <Alert tone="error">{error}</Alert>}
-      <div className="flex flex-col gap-3 sm:flex-row sm:justify-between">
-        <Link className="btn btn-secondary" to="/">
-          Back to my applications
-        </Link>
-        {(status === 'SUBMITTED' || status === 'APPROVED') && (
+      {change === 'open' && (
+        <section aria-labelledby={changeHeading} className="rounded-xl border border-slate-200 p-5 sm:p-6">
+          <h2 id={changeHeading} className="card-title">
+            Need to change something?
+          </h2>
+          <p className="mt-1 text-slate-600">
+            You can change your application until an official starts reviewing it, or until it is too close to your
+            trip date.
+          </p>
+          {changeRefused !== null && <Alert tone="error">{changeRefused}</Alert>}
           <button
             type="button"
-            className="btn btn-danger"
+            className="btn btn-secondary mt-4"
             onClick={() => {
-              setConfirming(true)
+              setConfirming('change')
             }}
           >
-            Withdraw
+            Change your application
           </button>
-        )}
-      </div>
-      {confirming && (
+        </section>
+      )}
+      {change === null && changeRefused !== null && <Alert tone="error">{changeRefused}</Alert>}
+      {change === 'locked' && <LockedNotice travelDate={trip?.travelDate ?? null} refused={changeRefused !== null} />}
+      {canWithdraw && (
+        <section aria-labelledby={withdrawHeading} className="rounded-xl border border-slate-200 p-5 sm:p-6">
+          <h2 id={withdrawHeading} className="card-title">
+            Trip not going ahead?
+          </h2>
+          <p className="mt-1 text-slate-600">
+            If you no longer need the permit, withdraw your application.
+            {status === 'APPROVED' ? ' The pass will stop being valid.' : ''} This cannot be undone.
+          </p>
+          {error !== null && <Alert tone="error">{error}</Alert>}
+          <button
+            type="button"
+            className="btn btn-danger mt-4"
+            onClick={() => {
+              setConfirming('withdraw')
+            }}
+          >
+            Withdraw application
+          </button>
+        </section>
+      )}
+      <Link className="btn btn-secondary w-full sm:w-auto" to="/">
+        <Icon name="chevronLeft" />
+        Back to my applications
+      </Link>
+      {confirming === 'change' && (
+        <ConfirmDialog
+          title="Change your application?"
+          confirmLabel="Yes, change it"
+          cancelLabel="No, keep it as it is"
+          tone="primary"
+          busy={busy}
+          onConfirm={() => void reopen()}
+          onCancel={() => {
+            setConfirming(null)
+          }}
+        >
+          <p>{CHANGE_WARNING}</p>
+        </ConfirmDialog>
+      )}
+      {confirming === 'withdraw' && (
         <ConfirmDialog
           title="Withdraw this application?"
           confirmLabel="Yes, withdraw"
@@ -125,7 +369,7 @@ function StatusView({ application, justWithdrawn, onWithdrawn }: StatusViewProps
           busy={busy}
           onConfirm={() => void withdraw()}
           onCancel={() => {
-            setConfirming(false)
+            setConfirming(null)
           }}
         >
           <p>
@@ -143,15 +387,28 @@ function StatusView({ application, justWithdrawn, onWithdrawn }: StatusViewProps
 export function StatusPage() {
   const { resource, reload } = useApplication()
   const [justWithdrawn, setJustWithdrawn] = useState(false)
+  const [changeRefused, setChangeRefused] = useState<string | null>(null)
+  const loaded = resource.status === 'ready' ? resource.data : null
+  const trip = loaded?.details.picnic ?? null
 
   function onWithdrawn() {
     setJustWithdrawn(true)
+    setChangeRefused(null)
+    reload()
+  }
+
+  function onChangeRefused(message: string) {
+    setChangeRefused(message)
     reload()
   }
 
   return (
     <>
-      <PageHeading title="Application status" />
+      <PageHeading
+        title="Application status"
+        eyebrow={loaded === null ? undefined : `Reference ${loaded.referenceNo}`}
+        description={trip === null ? undefined : `${trip.spot} · ${formatDay(trip.travelDate)}`}
+      />
       <ResourceView resource={resource} onRetry={reload}>
         {(application) =>
           application.status === 'DRAFT' ? (
@@ -159,8 +416,11 @@ export function StatusPage() {
           ) : (
             <StatusView
               application={application}
+              status={application.status}
               justWithdrawn={justWithdrawn}
               onWithdrawn={onWithdrawn}
+              changeRefused={changeRefused}
+              onChangeRefused={onChangeRefused}
             />
           )
         }

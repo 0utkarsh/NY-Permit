@@ -19,13 +19,13 @@ export function ErrorSummary({ errors, attempt }: ErrorSummaryProps) {
   if (errors.length === 0) return null
   return (
     <div ref={box} className="alert alert-error" role="alert" tabIndex={-1}>
-      <h2 className="font-semibold">Please check these before continuing</h2>
-      <ul className="mt-2 list-disc pl-5">
+      <h2 className="font-semibold">There is a problem</h2>
+      <ul className="mt-2 list-disc space-y-1 pl-5">
         {errors.map((error) => (
-          <li key={error.field}>
+          <li key={`${error.field} ${error.message}`}>
             <button
               type="button"
-              className="cursor-pointer text-left align-top underline"
+              className="inline-block min-h-8 cursor-pointer py-1 text-left align-top font-medium underline underline-offset-2"
               onClick={() => {
                 focusField(error.field)
               }}

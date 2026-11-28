@@ -42,6 +42,12 @@ export interface PicnicDriver {
   knowsRoute: boolean
 }
 
+/** A point chosen on the map. The typed place name stays in the text field. */
+export interface PicnicPlace {
+  lat: number
+  lon: number
+}
+
 export interface PicnicDetails {
   leaderName: string
   travelDate: string
@@ -58,7 +64,17 @@ export interface PicnicDetails {
   driver: PicnicDriver
   handymanName: string | null
   passengerNames: string[]
+  /** Absent when the place was only typed, or from a server that predates the map. */
+  startLocation?: PicnicPlace | null
+  spotLocation?: PicnicPlace | null
 }
+
+export interface EmergencyContact {
+  label: string
+  number: string
+}
+
+export type LicenceClassesByCategory = Partial<Record<VehicleCategory, string[]>>
 
 /** The thresholds in force now, as the server applies them. */
 export interface PicnicLimits {
@@ -73,6 +89,25 @@ export interface PicnicLimits {
   blockingChallanCount: number
   excludedVehicleCategories: VehicleCategory[]
   crewTakesSeats: boolean
+  /** The fields below come from the district's permit settings; older servers omit them. */
+  leadTimeDays?: number
+  /** "HH:MM" IST: the latest time to be home, on any date. */
+  returnByTime?: string
+  /** True when the deadline is sunset or returnByTime, whichever is earlier. */
+  returnBySunset?: boolean
+  /** True when drives over standardDriveMinutes go to the District Commissioner. */
+  dcApprovalRequired?: boolean
+  maxPassengers?: number
+  /** True when any unpaid challan stops the application. */
+  requireZeroUnpaidChallans?: boolean
+  licenceClasses?: string[]
+  /** The classes that cover each type of vehicle. A type left out has no mapping. */
+  licenceClassesByCategory?: LicenceClassesByCategory
+  emergencyContacts?: EmergencyContact[]
+  /** How many calendar months ahead a trip can be. */
+  maxAdvanceMonths?: number
+  /** "YYYY-MM-DD": the last travel date that can be applied for now. */
+  latestTravelDate?: string
 }
 
 export interface PermitDetails {
@@ -93,11 +128,19 @@ export type PermitDocumentType =
   | 'SPEED_LIMITER'
   | 'DRIVING_LICENCE'
   | 'CHALLAN_STATUS'
+  | 'APPLICANT_AADHAAR'
+  | 'DRIVER_AADHAAR'
 
+export type RuleOutcome = 'BLOCK' | 'ESCALATE' | 'WARN' | 'REQUIRE_DOCUMENT' | 'FLAG'
+
+/** A district rule's finding has no message: it is worded here from its code and conditions. */
 export interface RuleFailure {
   code: string
-  clause: string
-  message: string
+  outcome?: RuleOutcome
+  clause?: string | null
+  /** The district rule's conditions, in JSON Logic. */
+  conditions?: unknown
+  message?: string | null
 }
 
 export interface ApplicationListItem {
@@ -132,6 +175,8 @@ export interface Application {
   ruleFailures: RuleFailure[]
   decisionReason?: string | null
   decidedAt?: string | null
+  /** For a submitted application, true until an official opens it. Older servers leave it out. */
+  editable?: boolean
 }
 
 export interface DocumentUpload {
