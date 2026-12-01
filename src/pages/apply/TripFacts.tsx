@@ -5,6 +5,7 @@ import { DEFAULT_DRIVE_BOUNDARIES, driveTierLabel } from '../../domain/driveTime
 import type { FormState } from '../../domain/form.ts'
 import { formatDay, isCompleteDay } from '../../domain/format.ts'
 import { CATEGORY_LABELS, USAGE_LABELS } from '../../domain/labels.ts'
+import { fullName } from '../../domain/names.ts'
 import { Icon } from './Icon.tsx'
 import { WIZARD_STEPS, type WizardStep } from './steps.ts'
 
@@ -67,7 +68,7 @@ function Seats({ form, limits, step }: Omit<TripFactsProps, 'photos'>) {
     )
   }
   if (showPeople && limits === null) {
-    return <Main>{`${String(form.passengerNames.length)} passengers listed`}</Main>
+    return <Main>{`${String(form.passengers.length)} passengers listed`}</Main>
   }
   if (!showPeople && capacity !== null) return <Main>{`${String(capacity)} seats registered`}</Main>
   return <NotAdded />
@@ -80,7 +81,7 @@ export function TripFacts({ form, limits, step, photos }: TripFactsProps) {
   const district = form.destinationDistrict.trim()
   const start = form.startPoint.trim()
   const registration = vehicle.registrationNo.trim()
-  const driverName = driver.name.trim()
+  const driverName = fullName(driver.name)
   const kind = [
     vehicle.category === '' ? null : CATEGORY_LABELS[vehicle.category],
     vehicle.usage === '' ? null : USAGE_LABELS[vehicle.usage].toLowerCase(),

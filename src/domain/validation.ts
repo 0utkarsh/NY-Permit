@@ -2,8 +2,10 @@
 // messages, so a change here has to be made there too.
 
 export const FIELD_LIMITS = {
-  personName: { min: 2, max: 80 },
-  ownerName: { min: 2, max: 80 },
+  /** For each of the first and the last name. */
+  personName: { min: 1, max: 80 },
+  ownerName: { min: 1, max: 80 },
+  age: { min: 0, max: 120 },
   licenceClass: { min: 2, max: 40 },
   place: { min: 3, max: 200 },
   district: { min: 3, max: 80 },
@@ -42,8 +44,10 @@ const NUMBER_SEPARATORS = /[ ./-]/g
 const MOBILE_SEPARATORS = /[ -]/g
 
 export const MESSAGES = {
-  personName: 'Enter a name using letters only, like Ananya Das.',
-  personNameTooLong: 'Name must be 80 characters or fewer.',
+  firstName: 'Enter the first name using letters only, like Ananya.',
+  lastName: 'Enter the last name using letters only, like Das.',
+  age: 'Enter the age in whole years, from 0 to 120.',
+  nameTooLong: 'Name must be 80 characters or fewer.',
   ownerName: "Enter the owner's name as on the RC.",
   mobile: 'Enter a 10-digit mobile number starting with 6, 7, 8 or 9.',
   registration: 'Enter the registration number as on the RC, like AS01BC1234.',
@@ -113,19 +117,32 @@ function wholeNumber(value: string, { min, max }: Range): number | null {
   return number >= min && number <= max ? number : null
 }
 
-export function personNameProblem(value: string): Problem {
-  const name = normaliseText(value)
-  if (lengthOf(name) > FIELD_LIMITS.personName.max) return MESSAGES.personNameTooLong
-  return within(name, FIELD_LIMITS.personName) && PERSON_NAME_PATTERN.test(name) && LETTER_PATTERN.test(name)
-    ? null
-    : MESSAGES.personName
+const personNamePart =
+  (message: string) =>
+  (value: string): Problem => {
+    const name = normaliseText(value)
+    if (lengthOf(name) > FIELD_LIMITS.personName.max) return MESSAGES.nameTooLong
+    return within(name, FIELD_LIMITS.personName) && PERSON_NAME_PATTERN.test(name) && LETTER_PATTERN.test(name)
+      ? null
+      : message
+  }
+
+export const firstNameProblem = personNamePart(MESSAGES.firstName)
+
+export const lastNameProblem = personNamePart(MESSAGES.lastName)
+
+/** A firm's name is split over the two boxes, so only the first has to hold a letter. */
+export function ownerFirstNameProblem(value: string): Problem {
+  return LETTER_PATTERN.test(normaliseText(value)) ? ownerLastNameProblem(value) : MESSAGES.ownerName
 }
 
-export function ownerNameProblem(value: string): Problem {
+export function ownerLastNameProblem(value: string): Problem {
   const name = normaliseText(value)
-  return within(name, FIELD_LIMITS.ownerName) && OWNER_NAME_PATTERN.test(name) && LETTER_PATTERN.test(name)
-    ? null
-    : MESSAGES.ownerName
+  return within(name, FIELD_LIMITS.ownerName) && OWNER_NAME_PATTERN.test(name) ? null : MESSAGES.ownerName
+}
+
+export function ageProblem(value: string): Problem {
+  return wholeNumber(value, FIELD_LIMITS.age) === null ? MESSAGES.age : null
 }
 
 export function mobileProblem(value: string): Problem {

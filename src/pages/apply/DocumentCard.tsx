@@ -9,7 +9,7 @@ import { validityProblem } from '../../domain/checks.ts'
 import { AADHAAR_DOWNLOAD_URL, allowsLifetime, isMaskedAadhaar, takesValidity, validityFor } from '../../domain/documents.ts'
 import { formatBytes, formatDay, formatInstant } from '../../domain/format.ts'
 import { DOCUMENT_LABELS } from '../../domain/labels.ts'
-import { messageOnCard } from '../../domain/serverRules.ts'
+import { failureKey, messageOnCard } from '../../domain/serverRules.ts'
 import { isCalendarDate } from '../../domain/validation.ts'
 import { PhotoError, preparePhoto, toBase64, type PreparedPhoto } from '../../photos/prepare.ts'
 import { Icon, type IconName } from './Icon.tsx'
@@ -215,7 +215,7 @@ export function DocumentCard(props: DocumentCardProps) {
           </div>
           {details !== null && <p className="hint mt-1">{details}</p>}
           {failures.map((failure) => (
-            <p key={`${failure.code} ${messageOnCard(failure)}`} className="field-error">
+            <p key={failureKey(failure)} className="field-error">
               We found a problem: {messageOnCard(failure)}
             </p>
           ))}

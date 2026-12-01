@@ -12,6 +12,7 @@ import { LimitsNotice } from '../../components/LimitsNotice.tsx'
 import { PageHeading } from '../../components/PageHeading.tsx'
 import { SavedProblems } from '../../components/SavedProblems.tsx'
 import { useLimits } from '../../components/useLimits.ts'
+import { attemptsMessage, lastTravelDate, rejectionsOf } from '../../domain/changes.ts'
 import { ruleWarnings } from '../../domain/checks.ts'
 import { travelWindow } from '../../domain/district.ts'
 import {
@@ -25,8 +26,10 @@ import {
   type DetailStep,
   type FormState,
 } from '../../domain/form.ts'
+import { formatDay } from '../../domain/format.ts'
 import { DOCUMENT_LABELS } from '../../domain/labels.ts'
 import { licenceRules } from '../../domain/licence.ts'
+import { fullName } from '../../domain/names.ts'
 import { failuresFor } from '../../domain/serverRules.ts'
 import { DraftBadge, SAVE_STEP, type DraftState } from './DraftBadge.tsx'
 import { DriverStep } from './DriverStep.tsx'
@@ -61,9 +64,13 @@ const savedForm = (details: PicnicDetails | null) =>
 
 /** A new application starts with the leader as the first passenger, which can be changed. */
 function withLeaderListed(form: FormState): FormState {
-  const untouched = form.passengerNames.length === 1 && form.passengerNames[0] === ''
-  return untouched ? { ...form, passengerNames: [form.leaderName.trim()] } : form
+  const [first] = form.passengers
+  const untouched = form.passengers.length === 1 && first !== undefined && fullName(first.name) === ''
+  return untouched ? { ...form, passengers: [{ ...first, name: form.leaderName }] } : form
 }
+
+const RESUBMIT_PHOTOS_LEDE =
+  'A clear photo of each document. Replace any that need it. Your changes are saved, so you can finish this later.'
 
 interface WizardProps {
   draft: Application | null
@@ -85,13 +92,17 @@ export function ApplicationWizard({ draft, initialStep, reopened = false }: Wiza
   const [removedPhotos, setRemovedPhotos] = useState<PermitDocumentType[]>([])
   const [saving, setSaving] = useState(false)
   const [showReopened, setShowReopened] = useState(reopened)
+  const [confirmingDate, setConfirmingDate] = useState(false)
 
   const details = application?.details.picnic ?? null
   const dirty = JSON.stringify(form) !== JSON.stringify(savedForm(details))
   const limits = useLimits(form.travelDate, step)
   const dates = travelWindow(limits.limits)
   const licence = licenceRules(limits.limits)
-  const warningsFor = (detailStep: DetailStep) => ruleWarnings(detailStep, form, limits.limits)
+  const resubmitting = application?.status === 'REJECTED'
+  const lastDate = lastTravelDate(application)
+  const rejection = application !== null && resubmitting ? rejectionsOf(application).at(-1) : undefined
+  const warningsFor = (detailStep: DetailStep) => ruleWarnings(detailStep, form, limits.limits, lastDate)
   const problemsFor = (detailStep: DetailStep) =>
     stepProblems(detailStep, form, warningsFor(detailStep), dates, licence)
 
@@ -144,7 +155,7 @@ export function ApplicationWizard({ draft, initialStep, reopened = false }: Wiza
     setApplication(await api.getApplication(applicationId))
   }
 
-  async function save() {
+  async function save(dateConfirmed = false) {
     for (const detailStep of DETAIL_STEPS) {
       const problems = problemsFor(detailStep)
       if (problems.length > 0) {
@@ -155,6 +166,11 @@ export function ApplicationWizard({ draft, initialStep, reopened = false }: Wiza
     }
     const next = toDetails(form, dates, licence)
     if (next === null) return
+    // After a rejection the server never lets the date move back, so a later one is confirmed first.
+    if (lastDate !== null && next.travelDate > lastDate && !dateConfirmed) {
+      setConfirmingDate(true)
+      return
+    }
     setServerError(null)
     setSaving(true)
     try {
@@ -204,8 +220,8 @@ export function ApplicationWizard({ draft, initialStep, reopened = false }: Wiza
     goTo(following)
   }
 
-  const eyebrow = application === null ? 'New application' : 'Draft application'
-  const draftState: DraftState = saving ? 'saving' : application === null ? 'new' : dirty ? 'unsaved' : 'saved'
+  const eyebrow = application === null ? 'New application' : resubmitting ? 'Rejected application' : 'Draft application'
+  const draftState: DraftState = saving ? 'saving' : application === null ? 'new' : dirty ? 'unsaved' : resubmitting ? 'resaved' : 'saved'
   const photos =
     application === null
       ? null
@@ -262,7 +278,7 @@ export function ApplicationWizard({ draft, initialStep, reopened = false }: Wiza
         <LimitsNotice failure={limits.failure} onRetry={limits.retry} />
         {application !== null && (
           <SavedProblems
-            title="We found problems in your saved draft"
+            title={resubmitting ? 'We found problems in your application' : 'We found problems in your saved draft'}
             {...(dirty ? { note: 'We check again when you save your changes.' } : {})}
             failures={failuresFor(detailStep, application.ruleFailures)}
           />
@@ -270,7 +286,7 @@ export function ApplicationWizard({ draft, initialStep, reopened = false }: Wiza
         <ErrorSummary errors={held} attempt={attempt.count} />
         <div className="space-y-4 sm:space-y-6">
           <FieldLeave value={leave}>
-            <Fields form={form} errorFor={errorFor} onChange={setForm} onRowsMoved={forgetRowsFrom} limits={limits} />
+            <Fields form={form} errorFor={errorFor} onChange={setForm} onRowsMoved={forgetRowsFrom} limits={limits} lastDate={lastDate} />
           </FieldLeave>
         </div>
         <p className={`mt-6 flex items-start gap-2 text-sm text-slate-600 ${detailStep === 'passengers' ? '' : 'lg:hidden'}`}>
@@ -363,7 +379,7 @@ export function ApplicationWizard({ draft, initialStep, reopened = false }: Wiza
             key={step}
             title={STEP_HEADINGS[step]}
             eyebrow={eyebrow}
-            description={STEP_LEDES[step]}
+            description={resubmitting && step === 'photos' ? RESUBMIT_PHOTOS_LEDE : STEP_LEDES[step]}
             action={draftState === 'new' ? undefined : <DraftBadge state={draftState} className="lg:hidden" />}
           />
           {showReopened && (
@@ -371,6 +387,17 @@ export function ApplicationWizard({ draft, initialStep, reopened = false }: Wiza
               Your application is a draft again. Change what you need, then submit it again: you and the vehicle owner
               will get new OTPs.
             </Alert>
+          )}
+          {rejection !== undefined && (
+            <div className="callout callout-warn mb-6">
+              <p className="font-semibold">Why this application was rejected</p>
+              <p className="break-words whitespace-pre-wrap">{rejection.reason.trim() === '' ? 'No reason was given.' : rejection.reason}</p>
+              <p className="mt-2 text-sm">
+                {['It stays rejected until you submit it again.', attemptsMessage(application?.resubmissionsLeft)]
+                  .filter((part) => part !== null)
+                  .join(' ')}
+              </p>
+            </div>
           )}
           {application === null && step === 'trip' && <RulesNotice form={form} limits={limits} />}
           {body()}
@@ -382,8 +409,29 @@ export function ApplicationWizard({ draft, initialStep, reopened = false }: Wiza
           draft={draftState}
           referenceNo={application?.referenceNo ?? null}
           photos={photos}
+          lastDate={lastDate}
         />
       </div>
+      {confirmingDate && lastDate !== null && (
+        <ConfirmDialog
+          title="Move the travel date?"
+          confirmLabel="Yes, move it"
+          cancelLabel="No, go back"
+          tone="primary"
+          onConfirm={() => {
+            setConfirmingDate(false)
+            void save(true)
+          }}
+          onCancel={() => {
+            setConfirmingDate(false)
+          }}
+        >
+          <p>
+            You are moving the date from {formatDay(lastDate)} to <strong>{formatDay(form.travelDate)}</strong>. Once
+            this is saved, you cannot choose an earlier date again.
+          </p>
+        </ConfirmDialog>
+      )}
       {blocker.state === 'blocked' && (
         <ConfirmDialog
           title="Leave without saving?"

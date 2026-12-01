@@ -34,6 +34,15 @@ these values is written into this code, and sunset is never worked out here. If 
 be loaded, the form says so and leaves those checks to the server. On a saved draft it also shows
 the server's `ruleFailures` on the step that can fix them.
 
+A district rule's failure comes with its code and conditions but no message. `src/domain/ruleText.ts`
+puts it into words, with every number read from the conditions, and has a plain sentence for a rule it
+does not know.
+
+A rejected application can be edited and submitted again while the server says it is `editable`
+(`src/domain/changes.ts`). It stays rejected until it is submitted. Its travel date can only stay or
+move later, with no notice period. The server would save a departure that has passed, or a date too
+far ahead that could not then be moved back, so the form refuses both itself.
+
 A few checks need no threshold and are in `src/domain/checks.ts`: any unpaid challan, a return
 too soon for the drive both ways, a disqualifying driver answer, and a document that runs out
 before the travel date.
@@ -46,6 +55,11 @@ before they are sent (spaces collapsed, format characters dropped, curly apostro
 straight, numbers upper-cased without separators, +91 or 0 removed from mobiles), and the form
 shows what a registration or licence number is saved as. Errors show when a field is left or on
 Continue, then follow each change until fixed. A field's own problem shows before a rule warning.
+
+Every name is a first and a last name, both required, kept apart in the form and in the API, and put
+together only to be shown (`src/domain/names.ts`). Each passenger and the handyman also has an age
+and a gender, also required. A last name, age or gender is null only on applications from before it
+was required, and has to be filled in before such a draft can be saved.
 
 ## Settings
 
@@ -117,7 +131,20 @@ and will not run under it.
   referrer, which OpenStreetMap requires; nothing else sends one. Only the pinned point
   (latitude and longitude) is saved with the draft.
 
+## Logos
+
+The header shows the Government of Assam seal at the left edge and the Transport Department at the
+right edge. The files are in `src/assets/logos/`, named `assam-government` and `transport` (`.svg`,
+`.png`, `.webp` or `.jpg`). The seal is
+[Seal of Assam](https://commons.wikimedia.org/wiki/File:Seal_of_Assam.svg) from Wikimedia Commons, not
+supplied by the government. The source of the transport logo is not recorded; confirm it with the
+department.
+
 ## Before real use
+
+- Agree the 48-hour decision time in `src/domain/review.ts` with the officials who decide.
+- Get written permission to use both logos, replace them with files the government supplies, and agree whether the "not an official government
+  website" line in `src/components/Layout.tsx` stays.
 
 - **Replace the three consent texts** in `src/pages/SubmitPage.tsx` (undertaking, vehicle owner's
   self-certification, data consent). They are pilot drafts: the API supplies no wording.

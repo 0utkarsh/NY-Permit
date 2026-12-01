@@ -14,6 +14,7 @@ import { useLimits } from '../components/useLimits.ts'
 import { useResource } from '../components/useResource.ts'
 import { emergencyContacts, telHref } from '../domain/district.ts'
 import { formatDay } from '../domain/format.ts'
+import { displayName } from '../domain/names.ts'
 import { Icon } from './apply/Icon.tsx'
 
 const CHECKLIST = [
@@ -29,12 +30,12 @@ const CHECKLIST = [
 function passFacts(trip: PicnicPass): [label: string, value: ReactNode][] {
   const day = formatDay(trip.travelDate)
   return [
-    ['Applicant (group leader)', trip.leaderName],
-    ['Name of driver', trip.driverName],
+    ['Applicant (group leader)', displayName(trip.leaderFirstName, trip.leaderLastName)],
+    ['Name of driver', displayName(trip.driverFirstName, trip.driverLastName)],
     [
       'Total passengers',
       <>
-        {trip.passengerNames.length} <span>(driver and handyman not included)</span>
+        {trip.passengers.length} <span>(driver and handyman not included)</span>
       </>,
     ],
     ['Vehicle registration', trip.vehicleRegistrationNo],

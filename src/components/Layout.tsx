@@ -3,6 +3,7 @@ import type { PicnicLimits } from '../api/types.ts'
 import { useSession } from '../auth/sessionContext.ts'
 import { config } from '../config.ts'
 import { emergencyContacts, homeByPhrase, telHref } from '../domain/district.ts'
+import { HeaderLogo } from './HeaderLogo.tsx'
 import { useLimits } from './useLimits.ts'
 
 export function ServiceMark() {
@@ -81,9 +82,9 @@ export function Layout() {
         Skip to content
       </a>
       <header className="z-20 border-b sm:sticky sm:top-0 border-slate-200 bg-white/95 backdrop-blur print:hidden">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-2 sm:gap-4 sm:py-3">
+        <div className="flex items-center justify-between gap-3 px-4 py-2 sm:gap-4 sm:px-8">
           <Link to="/" className="flex min-w-0 items-center gap-2.5 rounded-lg sm:gap-3">
-            <ServiceMark />
+            <HeaderLogo logo="assam-government" fallback={<ServiceMark />} />
             <span className="min-w-0 leading-tight">
               <span className="block font-bold text-slate-900">
                 Picnic journey permit <span className="pilot-tag hidden sm:inline">Pilot</span>
@@ -91,23 +92,26 @@ export function Layout() {
               <span className="block text-sm text-slate-500">Road safety pilot · {config.city}</span>
             </span>
           </Link>
-          {signedIn && (
-            <nav aria-label="Account" className="flex shrink-0 items-center gap-2">
-              <Link
-                to="/"
-                className="btn btn-small hidden border-transparent text-slate-700 hover:bg-slate-100 sm:inline-flex"
-              >
-                My applications
-              </Link>
-              <button
-                type="button"
-                className="btn btn-small btn-secondary min-h-11 px-3 sm:min-h-10 sm:px-3.5"
-                onClick={() => void signOut()}
-              >
-                Sign out
-              </button>
-            </nav>
-          )}
+          <div className="flex shrink-0 items-center gap-2 sm:gap-4">
+            {signedIn && (
+              <nav aria-label="Account" className="flex shrink-0 items-center gap-2">
+                <Link
+                  to="/"
+                  className="btn btn-small hidden border-transparent text-slate-700 hover:bg-slate-100 sm:inline-flex"
+                >
+                  My applications
+                </Link>
+                <button
+                  type="button"
+                  className="btn btn-small btn-secondary min-h-11 px-3 sm:min-h-10 sm:px-3.5"
+                  onClick={() => void signOut()}
+                >
+                  Sign out
+                </button>
+              </nav>
+            )}
+            <HeaderLogo logo="transport" />
+          </div>
         </div>
         <p className="flex items-center justify-center gap-2 border-t border-amber-200 bg-amber-50 px-4 py-1.5 text-center text-sm text-amber-900 sm:py-2">
           <InfoIcon />

@@ -1,6 +1,6 @@
 import { Link } from 'react-router'
 import { useId, type ReactNode } from 'react'
-import type { Application, PicnicDetails, PicnicLimits, PicnicPlace, PicnicVehicle } from '../../api/types.ts'
+import type { Application, PicnicDetails, PicnicLimits, PicnicPerson, PicnicPlace, PicnicVehicle } from '../../api/types.ts'
 import { ActionBar } from '../../components/ActionBar.tsx'
 import { Facts } from '../../components/Facts.tsx'
 import { NumberedSteps } from '../../components/NumberedSteps.tsx'
@@ -8,9 +8,10 @@ import { SavedProblems } from '../../components/SavedProblems.tsx'
 import { DEFAULT_DRIVE_BOUNDARIES, driveTierLabel, driveTierOf, longDriveWarning } from '../../domain/driveTime.ts'
 import { formatDay } from '../../domain/format.ts'
 import { validPlace } from '../../domain/places.ts'
-import { CATEGORY_LABELS, DC_NOTE, DOCUMENT_LABELS, REVIEWING_OFFICER, USAGE_LABELS } from '../../domain/labels.ts'
+import { CATEGORY_LABELS, DC_NOTE, DOCUMENT_LABELS, GENDER_LABELS, REVIEWING_OFFICER, USAGE_LABELS } from '../../domain/labels.ts'
 import { licenceRules, mappedCover } from '../../domain/licence.ts'
-import { failuresOnlyFor, isMissingPhoto, readableMessage, type RuleStep } from '../../domain/serverRules.ts'
+import { displayName } from '../../domain/names.ts'
+import { failureKey, failuresOnlyFor, isMissingPhoto, readableMessage, type RuleStep } from '../../domain/serverRules.ts'
 import { Icon, type IconName } from './Icon.tsx'
 import { PinnedNote } from './PinnedNote.tsx'
 import { RuleNote } from './RuleNote.tsx'
@@ -64,6 +65,17 @@ function Ready({ icon, tone, children }: { icon: IconName; tone: string; childre
   )
 }
 
+function Person({ person }: { person: PicnicPerson }) {
+  const { firstName, lastName, age, gender } = person
+  const about = [age, gender === null ? null : GENDER_LABELS[gender].toLowerCase()].filter((part) => part !== null)
+  return (
+    <>
+      {displayName(firstName, lastName)}
+      {about.length > 0 && <span className="text-slate-600">{`, ${about.join(', ')}`}</span>}
+    </>
+  )
+}
+
 export function ReviewStep({ application, details, limits, onEdit, onBack }: ReviewStepProps) {
   const { vehicle, challans, driver } = details
   const boundaries = limits ?? DEFAULT_DRIVE_BOUNDARIES
@@ -75,7 +87,7 @@ export function ReviewStep({ application, details, limits, onEdit, onBack }: Rev
   const toUpload = application.requiredDocuments.filter(
     (type) => !application.documents.some((document) => document.documentType === type),
   ).length
-  const passengers = details.passengerNames.length
+  const passengers = details.passengers.length
 
   function section(step: RuleStep, children: ReactNode) {
     const { title, icon } = SECTIONS[step]
@@ -90,7 +102,7 @@ export function ReviewStep({ application, details, limits, onEdit, onBack }: Rev
         }}
       >
         {failures.map((failure) => (
-          <p key={`${failure.code} ${readableMessage(failure)}`} className="field-error mb-2">
+          <p key={failureKey(failure)} className="field-error mb-2">
             {readableMessage(failure)}
           </p>
         ))}
@@ -120,7 +132,11 @@ export function ReviewStep({ application, details, limits, onEdit, onBack }: Rev
     <>
       <div className="card mb-6">
         <p className="font-semibold text-slate-900">
-          Draft <span className="inline-block">{application.referenceNo}</span> is saved but not submitted yet.
+          {application.status === 'REJECTED' ? 'Application' : 'Draft'}{' '}
+          <span className="inline-block">{application.referenceNo}</span>{' '}
+          {application.status === 'REJECTED'
+            ? 'is saved but not submitted again yet.'
+            : 'is saved but not submitted yet.'}
         </p>
         <ul className="mt-3 space-y-2">
           <Ready icon="check" tone="text-green-700">
@@ -166,7 +182,7 @@ export function ReviewStep({ application, details, limits, onEdit, onBack }: Rev
           'trip',
           <Facts
             items={[
-              ['Group leader', details.leaderName],
+              ['Group leader', displayName(details.leaderFirstName, details.leaderLastName)],
               ['Travel date', formatDay(details.travelDate)],
               ['Departure and return', `${details.departureTime} to ${details.returnTime} IST`],
               ['Driving time one way', driveTierLabel(String(details.driveMinutes), boundaries) ?? ''],
@@ -185,7 +201,7 @@ export function ReviewStep({ application, details, limits, onEdit, onBack }: Rev
               ['Registration number', vehicle.registrationNo],
               ['Type and use', `${CATEGORY_LABELS[vehicle.category]}, ${USAGE_LABELS[vehicle.usage].toLowerCase()}`],
               ['Seating capacity', vehicle.seatingCapacity],
-              ['Owner', `${vehicle.ownerName}, ${vehicle.ownerMobileNumber}`],
+              ['Owner', `${displayName(vehicle.ownerFirstName, vehicle.ownerLastName)}, ${vehicle.ownerMobileNumber}`],
               ['Certificates needed', certificatesNeeded(vehicle)],
               [
                 'Challans',
@@ -198,7 +214,7 @@ export function ReviewStep({ application, details, limits, onEdit, onBack }: Rev
           'driver',
           <Facts
             items={[
-              ['Name', driver.name],
+              ['Name', displayName(driver.firstName, driver.lastName)],
               ['Mobile', driver.mobileNumber],
               ['Licence number', driver.licenceNo],
               ['Licence class', driver.licenceClass],
@@ -217,14 +233,16 @@ export function ReviewStep({ application, details, limits, onEdit, onBack }: Rev
               {passengers} {passengers === 1 ? 'passenger' : 'passengers'}
             </p>
             <ol className="list-decimal pl-6 marker:text-slate-500 sm:columns-2 sm:gap-8">
-              {details.passengerNames.map((name, index) => (
+              {details.passengers.map((person, index) => (
                 // Names can repeat and this list never reorders.
                 <li key={index} className="break-inside-avoid py-0.5 break-words">
-                  {name}
+                  <Person person={person} />
                 </li>
               ))}
             </ol>
-            <p className="mt-3 border-t border-slate-100 pt-3">Handyman: {details.handymanName ?? 'None'}</p>
+            <p className="mt-3 border-t border-slate-100 pt-3">
+              Handyman: {details.handyman === null ? 'None' : <Person person={details.handyman} />}
+            </p>
           </>,
         )}
         {section(

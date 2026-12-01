@@ -21,8 +21,10 @@ import {
   normaliseRegistration,
   normaliseText,
   otpProblem,
-  ownerNameProblem,
-  personNameProblem,
+  ownerFirstNameProblem,
+  ownerLastNameProblem,
+  firstNameProblem,
+  lastNameProblem,
   placeProblem,
   registrationProblem,
   returnTimeProblem,
@@ -74,15 +76,15 @@ test('every format character is dropped, so bidi marks pasted around a number do
   assert.equal(normaliseMobile(isolated), '9876543210')
   accepts(mobileProblem, [embedded, isolated, `${LEFT_TO_RIGHT_MARK}9876543210`])
   assert.equal(normaliseText(`Ana${SOFT_HYPHEN}nya${LEFT_TO_RIGHT_MARK} Das`), 'Ananya Das')
-  accepts(personNameProblem, [`${LEFT_TO_RIGHT_MARK}Ananya Das`, `Ana${SOFT_HYPHEN}nya Das`, `অনন্যা${LEFT_TO_RIGHT_MARK} দাস`])
+  accepts(firstNameProblem, [`${LEFT_TO_RIGHT_MARK}Ananya Das`, `Ana${SOFT_HYPHEN}nya Das`, `অনন্যা${LEFT_TO_RIGHT_MARK} দাস`])
 })
 
 test('curly apostrophes become straight ones, before checking and before sending', () => {
   assert.equal(normaliseText('D’Souza'), "D'Souza")
   assert.equal(normaliseText('O‘Brien'), "O'Brien")
   assert.equal(normaliseText('Moʼo'), "Mo'o")
-  accepts(personNameProblem, ['D’Souza', 'O‘Brien'])
-  accepts(ownerNameProblem, ['Bora’s Tours'])
+  accepts(firstNameProblem, ['D’Souza', 'O‘Brien'])
+  accepts(ownerFirstNameProblem, ['Bora’s Tours'])
 })
 
 test('registration and licence numbers are upper-cased, without spaces, dashes, dots or slashes', () => {
@@ -106,7 +108,7 @@ test('a mobile number loses its spaces, dashes and a leading +91, 91 or 0', () =
 })
 
 test('names are letters of any script, with spaces, dots, apostrophes and hyphens', () => {
-  accepts(personNameProblem, [
+  accepts(firstNameProblem, [
     'Ananya Das',
     '  ananya   das ',
     'অনন্যা দাস',
@@ -119,19 +121,27 @@ test('names are letters of any script, with spaces, dots, apostrophes and hyphen
     'A'.repeat(80),
     '-Ananya',
   ])
-  rejects(personNameProblem, ['A', ' A ', 'Ananya2', 'Ananya@Das', ". '", '...', '- -', '12', 'Ananya 😀'], MESSAGES.personName)
-  rejects(personNameProblem, ['A'.repeat(81), `${'Ab '.repeat(27)}A`], MESSAGES.personNameTooLong)
+  for (const [problem, message] of [
+    [firstNameProblem, MESSAGES.firstName],
+    [lastNameProblem, MESSAGES.lastName],
+  ] as const) {
+    accepts(problem, ['A', 'Das'])
+    rejects(problem, ['Ananya2', 'Ananya@Das', ". '", '...', '- -', '12', 'Ananya 😀'], message)
+    rejects(problem, ['A'.repeat(81), `${'Ab '.repeat(27)}A`], MESSAGES.nameTooLong)
+  }
 })
 
 test("an owner's name can be a firm's, with digits and the punctuation of a company name", () => {
-  accepts(ownerNameProblem, [
+  accepts(ownerFirstNameProblem, [
     'Purbanchal Bus Service Pvt. Ltd.',
     'M/s Bora & Sons (Assam), Guwahati',
     'Kamakhya Travels 2',
     "Bora's Tours",
     'অনন্যা দাস',
   ])
-  rejects(ownerNameProblem, ['A', '12', '(&)', 'Bora@Tours', 'Bora #1', 'B'.repeat(81)], MESSAGES.ownerName)
+  rejects(ownerFirstNameProblem, ['12', '(&)', 'Bora@Tours', 'Bora #1', 'B'.repeat(81)], MESSAGES.ownerName)
+  accepts(ownerLastNameProblem, ['Bora', 'No. 2', '24'])
+  rejects(ownerLastNameProblem, ['Bora@Tours', 'B'.repeat(81)], MESSAGES.ownerName)
 })
 
 test('mobile numbers have 10 digits starting with 6 to 9, however they are typed', () => {
@@ -279,7 +289,7 @@ test('too many passengers are counted against the limit', () => {
 })
 
 test("a message several fields on a page share carries the field's name first", () => {
-  assert.equal(named('Passenger 3', MESSAGES.personName), `Passenger 3: ${MESSAGES.personName}`)
+  assert.equal(named('Passenger 3', MESSAGES.firstName), `Passenger 3: ${MESSAGES.firstName}`)
   assert.equal(named('Handyman', null), null)
 })
 
