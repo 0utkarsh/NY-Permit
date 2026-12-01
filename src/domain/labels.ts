@@ -1,4 +1,5 @@
 import type {
+  Gender,
   PermitDocumentType,
   PermitStatus,
   VehicleCategory,
@@ -16,9 +17,27 @@ export const CATEGORY_LABELS: Record<VehicleCategory, string> = {
   TRAILER: 'Trailer',
 }
 
+/** A type of vehicle in a sentence, as the server words it. */
+export const CATEGORY_IN_WORDS: Record<VehicleCategory, string> = {
+  CAR: 'a car',
+  SUV_VAN: 'an SUV or van',
+  TRAVELLER: 'a traveller',
+  BUS: 'a bus',
+  GOODS: 'a goods vehicle',
+  TRUCK: 'a truck',
+  TRACTOR: 'a tractor',
+  TRAILER: 'a trailer',
+}
+
 export const USAGE_LABELS: Record<VehicleUsage, string> = {
   PRIVATE_USE: 'Private use',
   HIRED: 'Hired',
+}
+
+export const GENDER_LABELS: Record<Gender, string> = {
+  MALE: 'Male',
+  FEMALE: 'Female',
+  OTHER: 'Other',
 }
 
 export const STATUS_LABELS: Record<PermitStatus, string> = {
@@ -39,7 +58,11 @@ export const DOCUMENT_LABELS: Record<PermitDocumentType, string> = {
   SPEED_LIMITER: 'Speed limiter certificate',
   DRIVING_LICENCE: "Driver's driving licence",
   CHALLAN_STATUS: 'Challan status (photo or screenshot)',
+  APPLICANT_AADHAAR: "Applicant's Aadhaar (masked)",
+  DRIVER_AADHAAR: "Driver's Aadhaar (masked)",
 }
+
+export const REVIEWING_OFFICER = 'District Transport Officer'
 
 export const DC_NOTE =
   'Because of the driving time, only the District Commissioner can decide this application.'

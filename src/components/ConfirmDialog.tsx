@@ -5,21 +5,28 @@ interface ConfirmDialogProps {
   confirmLabel: string
   cancelLabel: string
   busy?: boolean
+  /** "danger" for what cannot be undone. */
+  tone?: 'danger' | 'primary'
   onConfirm: () => void
   onCancel: () => void
   children: ReactNode
 }
 
-/** A modal question. The browser keeps focus inside it and Escape cancels. */
+/**
+ * A modal question. The browser keeps focus inside it and Escape cancels. When it closes,
+ * focus goes back to what opened it.
+ */
 export function ConfirmDialog(props: ConfirmDialogProps) {
-  const { title, confirmLabel, cancelLabel, busy = false, onConfirm, onCancel, children } = props
+  const { title, confirmLabel, cancelLabel, busy = false, tone = 'danger', onConfirm, onCancel, children } = props
   const dialog = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
     const element = dialog.current
+    const opener = document.activeElement
     element?.showModal()
     return () => {
       element?.close()
+      if (opener instanceof HTMLElement) opener.focus()
     }
   }, [])
 
@@ -37,11 +44,16 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         {title}
       </h2>
       <div className="mt-2">{children}</div>
-      <div className="mt-5 flex flex-wrap justify-end gap-3">
-        <button type="button" className="btn btn-secondary" disabled={busy} onClick={onCancel}>
+      <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <button type="button" className="btn btn-secondary w-full sm:w-auto" disabled={busy} onClick={onCancel}>
           {cancelLabel}
         </button>
-        <button type="button" className="btn btn-danger" disabled={busy} onClick={onConfirm}>
+        <button
+          type="button"
+          className={`btn w-full sm:w-auto ${tone === 'danger' ? 'btn-danger-solid' : 'btn-primary'}`}
+          disabled={busy}
+          onClick={onConfirm}
+        >
           {confirmLabel}
         </button>
       </div>

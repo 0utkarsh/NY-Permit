@@ -1,5 +1,5 @@
 import type { RuleFailure } from '../api/types.ts'
-import { readableMessage, stepsFor, type RuleStep } from '../domain/serverRules.ts'
+import { failureKey, readableMessage, stepsFor, type RuleStep } from '../domain/serverRules.ts'
 import { STEP_TITLES } from '../pages/apply/steps.ts'
 
 interface SavedProblemsProps {
@@ -10,7 +10,7 @@ interface SavedProblemsProps {
   onEdit?: (step: RuleStep) => void
 }
 
-/** What the server says currently stops the saved draft from being submitted. */
+/** What the server says currently stops the saved application from being submitted. */
 export function SavedProblems({ title, note, failures, onEdit }: SavedProblemsProps) {
   if (failures.length === 0) return null
   return (
@@ -19,7 +19,7 @@ export function SavedProblems({ title, note, failures, onEdit }: SavedProblemsPr
       {note !== undefined && <p className="text-sm">{note}</p>}
       <ul className="mt-2 space-y-2">
         {failures.map((failure) => (
-          <li key={`${failure.code} ${failure.message}`}>
+          <li key={failureKey(failure)}>
             {readableMessage(failure)}
             {onEdit !== undefined && (
               <span className="flex flex-wrap gap-x-4">
@@ -32,7 +32,7 @@ export function SavedProblems({ title, note, failures, onEdit }: SavedProblemsPr
                       onEdit(step)
                     }}
                   >
-                    Edit {STEP_TITLES[step].toLowerCase()}
+                    Change {STEP_TITLES[step].toLowerCase()}
                   </button>
                 ))}
               </span>

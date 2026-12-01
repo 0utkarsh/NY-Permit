@@ -7,30 +7,42 @@ import { ActionBar } from '../../components/ActionBar.tsx'
 import { Alert } from '../../components/Alert.tsx'
 import { ConfirmDialog } from '../../components/ConfirmDialog.tsx'
 import { ErrorSummary } from '../../components/ErrorSummary.tsx'
+import { FieldLeave } from '../../components/fields.tsx'
 import { LimitsNotice } from '../../components/LimitsNotice.tsx'
 import { PageHeading } from '../../components/PageHeading.tsx'
 import { SavedProblems } from '../../components/SavedProblems.tsx'
 import { useLimits } from '../../components/useLimits.ts'
+import { attemptsMessage, lastTravelDate, rejectionsOf } from '../../domain/changes.ts'
 import { ruleWarnings } from '../../domain/checks.ts'
+import { travelWindow } from '../../domain/district.ts'
 import {
   DETAIL_STEPS,
   emptyForm,
   formFromDetails,
   stepProblems,
   toDetails,
+  validateStep,
+  withoutRowsFrom,
   type DetailStep,
   type FormState,
 } from '../../domain/form.ts'
+import { formatDay } from '../../domain/format.ts'
 import { DOCUMENT_LABELS } from '../../domain/labels.ts'
+import { licenceRules } from '../../domain/licence.ts'
+import { fullName } from '../../domain/names.ts'
 import { failuresFor } from '../../domain/serverRules.ts'
+import { DraftBadge, SAVE_STEP, type DraftState } from './DraftBadge.tsx'
 import { DriverStep } from './DriverStep.tsx'
+import { Icon } from './Icon.tsx'
 import { PassengersStep } from './PassengersStep.tsx'
 import { PhotosStep } from './PhotosStep.tsx'
 import { ReviewStep } from './ReviewStep.tsx'
 import { RulesNotice } from './RulesNotice.tsx'
 import type { StepProps } from './stepProps.ts'
+import { STEP_HEADINGS, STEP_LEDES } from './stepHeadings.ts'
 import { Stepper } from './Stepper.tsx'
-import { STEP_TITLES, WIZARD_STEPS, type WizardStep } from './steps.ts'
+import type { WizardStep } from './steps.ts'
+import { TripAside } from './TripAside.tsx'
 import { TripStep } from './TripStep.tsx'
 import { VehicleStep } from './VehicleStep.tsx'
 
@@ -52,33 +64,47 @@ const savedForm = (details: PicnicDetails | null) =>
 
 /** A new application starts with the leader as the first passenger, which can be changed. */
 function withLeaderListed(form: FormState): FormState {
-  const untouched = form.passengerNames.length === 1 && form.passengerNames[0] === ''
-  return untouched ? { ...form, passengerNames: [form.leaderName.trim()] } : form
+  const [first] = form.passengers
+  const untouched = form.passengers.length === 1 && first !== undefined && fullName(first.name) === ''
+  return untouched ? { ...form, passengers: [{ ...first, name: form.leaderName }] } : form
 }
+
+const RESUBMIT_PHOTOS_LEDE =
+  'A clear photo of each document. Replace any that need it. Your changes are saved, so you can finish this later.'
 
 interface WizardProps {
   draft: Application | null
   initialStep: WizardStep
+  /** True when a submitted application has just been taken back to change. */
+  reopened?: boolean
 }
 
-export function ApplicationWizard({ draft, initialStep }: WizardProps) {
+export function ApplicationWizard({ draft, initialStep, reopened = false }: WizardProps) {
   const { api } = useSession()
   const navigate = useNavigate()
   const [application, setApplication] = useState(draft)
   const [form, setForm] = useState(() => savedForm(draft?.details.picnic ?? null))
   const [step, setStep] = useState(initialStep)
   const [attempt, setAttempt] = useState<Attempt>({ fields: [], count: 0 })
+  const [left, setLeft] = useState<ReadonlySet<string>>(() => new Set())
   const [uploading, setUploading] = useState(false)
   const [serverError, setServerError] = useState<string | null>(null)
   const [removedPhotos, setRemovedPhotos] = useState<PermitDocumentType[]>([])
   const [saving, setSaving] = useState(false)
+  const [showReopened, setShowReopened] = useState(reopened)
+  const [confirmingDate, setConfirmingDate] = useState(false)
 
   const details = application?.details.picnic ?? null
   const dirty = JSON.stringify(form) !== JSON.stringify(savedForm(details))
   const limits = useLimits(form.travelDate, step)
-  const warningsFor = (detailStep: DetailStep) => ruleWarnings(detailStep, form, limits.limits)
+  const dates = travelWindow(limits.limits)
+  const licence = licenceRules(limits.limits)
+  const resubmitting = application?.status === 'REJECTED'
+  const lastDate = lastTravelDate(application)
+  const rejection = application !== null && resubmitting ? rejectionsOf(application).at(-1) : undefined
+  const warningsFor = (detailStep: DetailStep) => ruleWarnings(detailStep, form, limits.limits, lastDate)
   const problemsFor = (detailStep: DetailStep) =>
-    stepProblems(detailStep, form, warningsFor(detailStep))
+    stepProblems(detailStep, form, warningsFor(detailStep), dates, licence)
 
   // What is typed exists only in memory, so leaving has to be deliberate.
   const unsaved = useRef(dirty)
@@ -103,6 +129,16 @@ export function ApplicationWizard({ draft, initialStep }: WizardProps) {
     }
   }, [dirty])
 
+  const leave = useCallback((field: string, value: string) => {
+    if (value.trim() === '') return
+    setLeft((current) => (current.has(field) ? current : new Set(current).add(field)))
+  }, [])
+
+  const forgetRowsFrom = useCallback((from: number) => {
+    setLeft((current) => new Set(withoutRowsFrom(current, from)))
+    setAttempt((current) => ({ ...current, fields: withoutRowsFrom(current.fields, from) }))
+  }, [])
+
   function holdBack(fields: string[]) {
     setAttempt((previous) => ({ fields, count: previous.count + 1 }))
   }
@@ -110,6 +146,7 @@ export function ApplicationWizard({ draft, initialStep }: WizardProps) {
   function goTo(next: WizardStep) {
     setAttempt({ fields: [], count: 0 })
     setServerError(null)
+    setShowReopened(false)
     if (next !== 'photos') setRemovedPhotos([])
     setStep(next)
   }
@@ -118,7 +155,7 @@ export function ApplicationWizard({ draft, initialStep }: WizardProps) {
     setApplication(await api.getApplication(applicationId))
   }
 
-  async function save() {
+  async function save(dateConfirmed = false) {
     for (const detailStep of DETAIL_STEPS) {
       const problems = problemsFor(detailStep)
       if (problems.length > 0) {
@@ -127,8 +164,13 @@ export function ApplicationWizard({ draft, initialStep }: WizardProps) {
         return
       }
     }
-    const next = toDetails(form)
+    const next = toDetails(form, dates, licence)
     if (next === null) return
+    // After a rejection the server never lets the date move back, so a later one is confirmed first.
+    if (lastDate !== null && next.travelDate > lastDate && !dateConfirmed) {
+      setConfirmingDate(true)
+      return
+    }
     setServerError(null)
     setSaving(true)
     try {
@@ -178,19 +220,32 @@ export function ApplicationWizard({ draft, initialStep }: WizardProps) {
     goTo(following)
   }
 
-  const position = WIZARD_STEPS.indexOf(step) + 1
-  const eyebrow = `${application === null ? 'New application' : 'Draft application'}: step ${String(position)} of ${String(WIZARD_STEPS.length)}`
+  const eyebrow = application === null ? 'New application' : resubmitting ? 'Rejected application' : 'Draft application'
+  const draftState: DraftState = saving ? 'saving' : application === null ? 'new' : dirty ? 'unsaved' : resubmitting ? 'resaved' : 'saved'
+  const photos =
+    application === null
+      ? null
+      : {
+          uploaded: application.requiredDocuments.filter((type) =>
+            application.documents.some((document) => document.documentType === type),
+          ).length,
+          required: application.requiredDocuments.length,
+        }
 
   function detailForm(detailStep: DetailStep) {
     const Fields = DETAIL_COMPONENTS[detailStep]
     const previous = DETAIL_STEPS[DETAIL_STEPS.indexOf(detailStep) - 1]
-    // Warnings show as soon as there is something to warn about. A field that is merely
-    // empty is pointed out only after a try to move on.
-    const warnings = warningsFor(detailStep)
-    const held = problemsFor(detailStep).filter((problem) => attempt.fields.includes(problem.field))
-    const errorFor = (field: string) =>
-      (warnings.find((item) => item.field === field) ?? held.find((item) => item.field === field))
-        ?.message
+    // A field's own problem shows once it is left with something in it, or after a try to move
+    // on, and then follows each change. A warning shows as soon as the answer is otherwise well formed.
+    const own = validateStep(detailStep, form, dates, licence)
+    const warnings = warningsFor(detailStep).filter((warning) => !own.some((item) => item.field === warning.field))
+    const problems = problemsFor(detailStep)
+    const held = problems.filter((problem) => attempt.fields.includes(problem.field))
+    const errorFor = (field: string) => {
+      const problem = own.find((item) => item.field === field)
+      if (problem === undefined) return warnings.find((item) => item.field === field)?.message
+      return left.has(field) || attempt.fields.includes(field) ? problem.message : undefined
+    }
     const checking = detailStep === 'trip' && limits.loading
     const saveLabel =
       application === null
@@ -202,6 +257,15 @@ export function ApplicationWizard({ draft, initialStep }: WizardProps) {
       warnings.length > 0
         ? `Fix the ${warnings.length === 1 ? 'problem' : `${String(warnings.length)} problems`} marked above to continue.`
         : null
+    const saveCopy =
+      detailStep === 'passengers'
+        ? application === null
+          ? 'When you continue, we save your application as a draft. Then you upload the document photos.'
+          : 'When you continue, we save your changes.'
+        : application === null
+          ? `We save your answers as a draft when you finish ${SAVE_STEP}. Until then, reloading or closing this page loses what you typed.`
+          : `Your changes are saved when you finish ${SAVE_STEP}.`
+    const busy = saving || checking
 
     return (
       <form
@@ -214,27 +278,28 @@ export function ApplicationWizard({ draft, initialStep }: WizardProps) {
         <LimitsNotice failure={limits.failure} onRetry={limits.retry} />
         {application !== null && (
           <SavedProblems
-            title="The server found problems in your saved draft"
-            {...(dirty ? { note: 'It checks again when you save your changes.' } : {})}
+            title={resubmitting ? 'We found problems in your application' : 'We found problems in your saved draft'}
+            {...(dirty ? { note: 'We check again when you save your changes.' } : {})}
             failures={failuresFor(detailStep, application.ruleFailures)}
           />
         )}
         <ErrorSummary errors={held} attempt={attempt.count} />
-        <div className="space-y-4">
-          <Fields
-            form={form}
-            errorFor={errorFor}
-            onChange={setForm}
-            limits={limits}
-            savedDriveMinutes={details === null ? '' : String(details.driveMinutes)}
-          />
+        <div className="space-y-4 sm:space-y-6">
+          <FieldLeave value={leave}>
+            <Fields form={form} errorFor={errorFor} onChange={setForm} onRowsMoved={forgetRowsFrom} limits={limits} lastDate={lastDate} />
+          </FieldLeave>
         </div>
-        <p className="hint mt-4">
-          {application === null
-            ? 'Your draft is saved when you finish the passengers step. Until then, reloading or closing this page loses what you typed.'
-            : 'Changes are saved when you finish the passengers step.'}
+        <p className={`mt-6 flex items-start gap-2 text-sm text-slate-600 ${detailStep === 'passengers' ? '' : 'lg:hidden'}`}>
+          <Icon name="info" size="size-4" className="mt-0.5 text-slate-500" />
+          {saveCopy}
         </p>
-        {serverError !== null && <Alert tone="error">{serverError}</Alert>}
+        {serverError !== null && (
+          <Alert tone="error">
+            <p className="font-semibold">Your answers could not be saved</p>
+            <p>{serverError}</p>
+            <p className="mt-1 text-sm">Your answers are still on this page. Try again.</p>
+          </Alert>
+        )}
         <ActionBar note={note}>
           {previous !== undefined && (
             <button
@@ -245,11 +310,20 @@ export function ApplicationWizard({ draft, initialStep }: WizardProps) {
                 goTo(previous)
               }}
             >
+              <Icon name="chevronLeft" />
               Back
             </button>
           )}
-          <button type="submit" className="btn btn-primary action-main" disabled={saving || checking}>
-            {saving ? 'Saving...' : checking ? 'Checking the date...' : detailStep === 'passengers' ? saveLabel : 'Next'}
+          <button type="submit" className="btn btn-primary action-main" disabled={busy}>
+            {busy && <span aria-hidden="true" className="spinner spinner-inverse size-4" />}
+            {saving
+              ? 'Saving...'
+              : checking
+                ? 'Checking the date...'
+                : detailStep === 'passengers'
+                  ? saveLabel
+                  : 'Continue'}
+            {!busy && detailStep !== 'passengers' && <Icon name="chevronRight" />}
           </button>
         </ActionBar>
       </form>
@@ -287,6 +361,7 @@ export function ApplicationWizard({ draft, initialStep }: WizardProps) {
       <ReviewStep
         application={application}
         details={details}
+        limits={limits.limits}
         onEdit={goTo}
         onBack={() => {
           goTo('photos')
@@ -296,11 +371,67 @@ export function ApplicationWizard({ draft, initialStep }: WizardProps) {
   }
 
   return (
-    <>
-      <Stepper current={step} disabled={saving || uploading} onJump={goTo} />
-      <PageHeading key={step} title={STEP_TITLES[step]} eyebrow={eyebrow} />
-      {application === null && step === 'trip' && <RulesNotice limits={limits.limits} />}
-      {body()}
+    <div className="w-full max-w-3xl lg:max-w-none">
+      <Stepper current={step} disabled={saving || uploading} onJump={goTo} photos={photos} />
+      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start lg:gap-8">
+        <div className="min-w-0">
+          <PageHeading
+            key={step}
+            title={STEP_HEADINGS[step]}
+            eyebrow={eyebrow}
+            description={resubmitting && step === 'photos' ? RESUBMIT_PHOTOS_LEDE : STEP_LEDES[step]}
+            action={draftState === 'new' ? undefined : <DraftBadge state={draftState} className="lg:hidden" />}
+          />
+          {showReopened && (
+            <Alert tone="info">
+              Your application is a draft again. Change what you need, then submit it again: you and the vehicle owner
+              will get new OTPs.
+            </Alert>
+          )}
+          {rejection !== undefined && (
+            <div className="callout callout-warn mb-6">
+              <p className="font-semibold">Why this application was rejected</p>
+              <p className="break-words whitespace-pre-wrap">{rejection.reason.trim() === '' ? 'No reason was given.' : rejection.reason}</p>
+              <p className="mt-2 text-sm">
+                {['It stays rejected until you submit it again.', attemptsMessage(application?.resubmissionsLeft)]
+                  .filter((part) => part !== null)
+                  .join(' ')}
+              </p>
+            </div>
+          )}
+          {application === null && step === 'trip' && <RulesNotice form={form} limits={limits} />}
+          {body()}
+        </div>
+        <TripAside
+          form={form}
+          limits={limits}
+          step={step}
+          draft={draftState}
+          referenceNo={application?.referenceNo ?? null}
+          photos={photos}
+          lastDate={lastDate}
+        />
+      </div>
+      {confirmingDate && lastDate !== null && (
+        <ConfirmDialog
+          title="Move the travel date?"
+          confirmLabel="Yes, move it"
+          cancelLabel="No, go back"
+          tone="primary"
+          onConfirm={() => {
+            setConfirmingDate(false)
+            void save(true)
+          }}
+          onCancel={() => {
+            setConfirmingDate(false)
+          }}
+        >
+          <p>
+            You are moving the date from {formatDay(lastDate)} to <strong>{formatDay(form.travelDate)}</strong>. Once
+            this is saved, you cannot choose an earlier date again.
+          </p>
+        </ConfirmDialog>
+      )}
       {blocker.state === 'blocked' && (
         <ConfirmDialog
           title="Leave without saving?"
@@ -316,6 +447,6 @@ export function ApplicationWizard({ draft, initialStep }: WizardProps) {
           <p>What you typed has not been saved and will be lost.</p>
         </ConfirmDialog>
       )}
-    </>
+    </div>
   )
 }

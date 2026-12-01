@@ -5,8 +5,10 @@ export interface StepProps {
   form: FormState
   errorFor: (field: string) => string | undefined
   onChange: (next: (form: FormState) => FormState) => void
+  /** Told when a passenger row is added or removed, with the first row whose position changed. */
+  onRowsMoved: (from: number) => void
   /** The server's limits, for hints and choices. */
   limits: Limits
-  /** The driving time in the saved draft, which stays among the choices. */
-  savedDriveMinutes: string
+  /** The last saved travel date of a rejected application, which can only move later. Null otherwise. */
+  lastDate: string | null
 }
