@@ -1,4 +1,5 @@
 import { RadioField, SelectField, TextField, YesNoField } from '../../components/fields.tsx'
+import { NameFields } from '../../components/NameFields.tsx'
 import { unpaidChallansBlock } from '../../domain/district.ts'
 import type { FormState } from '../../domain/form.ts'
 import { CATEGORY_LABELS, USAGE_LABELS } from '../../domain/labels.ts'
@@ -22,7 +23,7 @@ export function VehicleStep({ form, errorFor, onChange, limits: { limits } }: St
     onChange((current) => ({ ...current, vehicle: { ...current.vehicle, [key]: value } }))
   }
 
-  const bind = (key: 'registrationNo' | 'seatingCapacity' | 'ownerName' | 'ownerMobileNumber') => ({
+  const bind = (key: 'registrationNo' | 'seatingCapacity' | 'ownerMobileNumber') => ({
     name: `vehicle.${key}`,
     value: form.vehicle[key],
     error: errorFor(`vehicle.${key}`),
@@ -118,13 +119,16 @@ export function VehicleStep({ form, errorFor, onChange, limits: { limits } }: St
         icon="idCard"
         intro="The owner confirms this application with an OTP sent to their mobile when you submit."
       >
-        <TextField
-          {...bind('ownerName')}
-          label="Vehicle owner's name"
-          hint="As on the RC. This can be a firm."
-          autoCapitalize="words"
-          spellCheck={false}
+        <NameFields
+          name="vehicle.ownerName"
+          legend="Enter the vehicle owner's name"
+          hint="The name as on the RC. For a firm, put the last word of its name in the last name box."
           maxLength={FIELD_LIMITS.ownerName.max}
+          value={form.vehicle.ownerName}
+          errorFor={errorFor}
+          onChange={(ownerName) => {
+            set('ownerName', ownerName)
+          }}
         />
         <div className="sm:[&_.input]:max-w-xs">
           <TextField

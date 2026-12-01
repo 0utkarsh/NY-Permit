@@ -1,14 +1,15 @@
 import { Icon, type IconName } from './Icon.tsx'
 import { STEP_TITLES, WIZARD_STEPS } from './steps.ts'
 
-/** Whether what is on screen is stored on the server yet. */
-export type DraftState = 'new' | 'unsaved' | 'saving' | 'saved'
+/** Whether what is on screen is stored on the server yet. "resaved" is a rejected application with nothing unsaved. */
+export type DraftState = 'new' | 'unsaved' | 'saving' | 'saved' | 'resaved'
 
 const BADGES: Record<DraftState, { text: string; tone: string; icon: IconName | null }> = {
   new: { text: 'Not saved yet', tone: 'badge-neutral', icon: 'info' },
   unsaved: { text: 'Unsaved changes', tone: 'badge-warn', icon: 'alert' },
   saving: { text: 'Saving...', tone: 'badge-info', icon: null },
   saved: { text: 'Draft saved', tone: 'badge-good', icon: 'check' },
+  resaved: { text: 'No unsaved changes', tone: 'badge-good', icon: 'check' },
 }
 
 /** The step that saves the draft, as the applicant sees it named. */
@@ -35,5 +36,7 @@ export function draftDetail(state: DraftState, referenceNo: string | null): stri
       return 'Saving your answers...'
     case 'saved':
       return `Reference ${referenceNo ?? ''}. Not submitted yet.`
+    case 'resaved':
+      return `Reference ${referenceNo ?? ''}. Not submitted again yet.`
   }
 }

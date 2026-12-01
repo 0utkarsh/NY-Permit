@@ -15,6 +15,7 @@ interface TripAsideProps {
   draft: DraftState
   referenceNo: string | null
   photos: PhotoProgress | null
+  lastDate: string | null
 }
 
 /**
@@ -24,7 +25,7 @@ interface TripAsideProps {
  * never inside a box of their own, and the trip so far then stays in view where the screen
  * is tall enough for it.
  */
-export function TripAside({ form, limits, step, draft, referenceNo, photos }: TripAsideProps) {
+export function TripAside({ form, limits, step, draft, referenceNo, photos, lastDate }: TripAsideProps) {
   const titleId = useId()
   return (
     <aside aria-labelledby={titleId} className="hidden flex-col gap-4 self-stretch lg:flex print:hidden">
@@ -40,7 +41,7 @@ export function TripAside({ form, limits, step, draft, referenceNo, photos }: Tr
           />
         </summary>
         <div className="pt-1 pb-3">
-          <TripRules form={form} limits={limits} />
+          <TripRules form={form} limits={limits} lastDate={lastDate} />
         </div>
       </details>
       <div className="rounded-xl border border-slate-200 bg-white shadow-card [@media(min-height:45rem)]:sticky [@media(min-height:45rem)]:top-32">

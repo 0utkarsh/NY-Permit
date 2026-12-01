@@ -6,10 +6,10 @@ import type { PicnicLimits } from '../api/types.ts'
 import { maxPassengers, unpaidChallansBlock } from './district.ts'
 import { DEFAULT_DRIVE_BOUNDARIES, driveAllowance } from './driveTime.ts'
 import { formatDay, isCompleteDay, istDayAndTime, istInstant } from './format.ts'
-import type { DetailStep, FieldError, FormState } from './form.ts'
+import { handymanGiven, type DetailStep, type FieldError, type FormState } from './form.ts'
 import { CATEGORY_LABELS } from './labels.ts'
 import { asksCover, licenceRules } from './licence.ts'
-import { normaliseText, tooManyPassengersMessage, validityLimitProblem } from './validation.ts'
+import { tooManyPassengersMessage, validityLimitProblem } from './validation.ts'
 
 type Findings = (FieldError | null)[]
 
@@ -43,7 +43,28 @@ export function unusableNoticeTime(travelDate: string, limits: PicnicLimits): st
     : null
 }
 
-function travelDateProblem(form: FormState, limits: PicnicLimits | null): string | null {
+/** A travel date chosen after a rejection. The latest date is checked with the answer itself, in validation.ts. */
+function laterDateProblem(travelDate: string, lastDate: string, limits: PicnicLimits | null): string | null {
+  if (!isCompleteDay(travelDate)) return null
+  if (travelDate < lastDate) {
+    return `After a rejection, the travel date can only stay the same or move later. Choose ${formatDay(lastDate)} or a later date.`
+  }
+  // A date saved too far ahead could not be moved back, so it is not guessed at.
+  return travelDate > lastDate && limits === null
+    ? `The latest date you can choose could not be checked. Try again, or keep ${formatDay(lastDate)}.`
+    : null
+}
+
+/** Saving a departure that has passed would close a rejected application for good. */
+function passedDepartureProblem({ travelDate, departureTime }: FormState, now: number): string | null {
+  if (!isCompleteDay(travelDate) || !CLOCK.test(departureTime)) return null
+  return istInstant(travelDate, departureTime) <= now
+    ? 'This departure time has already passed. Choose a later time or a later travel date.'
+    : null
+}
+
+function travelDateProblem(form: FormState, limits: PicnicLimits | null, lastDate: string | null): string | null {
+  if (lastDate !== null) return laterDateProblem(form.travelDate, lastDate, limits)
   if (limits === null || !isCompleteDay(form.travelDate)) return null
   if (form.travelDate < limits.earliestTravelDate) {
     return `Too soon. The earliest travel date you can apply for now is ${formatDay(limits.earliestTravelDate)}.`
@@ -54,8 +75,15 @@ function travelDateProblem(form: FormState, limits: PicnicLimits | null): string
     : `No trip on this date gives enough notice. You could not leave before ${tooLate} IST (later still if you submit later), and the group must be home by ${limits.latestReturnTime ?? ''}. Choose a later date.`
 }
 
-function departureProblem(form: FormState, limits: PicnicLimits | null): string | null {
+function departureProblem(
+  form: FormState,
+  limits: PicnicLimits | null,
+  lastDate: string | null,
+  now: number,
+): string | null {
   const { departureTime, travelDate } = form
+  const passed = lastDate === null ? null : passedDepartureProblem(form, now)
+  if (passed !== null) return passed
   if (limits === null || !CLOCK.test(departureTime)) return null
   const floor = limits.earliestDepartureTime
 
@@ -63,6 +91,7 @@ function departureProblem(form: FormState, limits: PicnicLimits | null): string 
   // A date that is too early altogether is reported on the date itself.
   const notice = istDayAndTime(limits.earliestDepartureAt)
   const shortNotice =
+    lastDate === null &&
     notice !== null &&
     isCompleteDay(travelDate) &&
     travelDate >= limits.earliestTravelDate &&
@@ -151,9 +180,9 @@ export interface SeatCount {
 
 /** Who takes a seat. The driver and handyman count only when the server says so. */
 export function seatCount(form: FormState, crewTakesSeats: boolean): SeatCount {
-  const passengers = form.passengerNames.length
+  const passengers = form.passengers.length
   const driver = crewTakesSeats ? 1 : 0
-  const handyman = crewTakesSeats && normaliseText(form.handymanName) !== '' ? 1 : 0
+  const handyman = crewTakesSeats && handymanGiven(form.handyman) ? 1 : 0
   return {
     passengers,
     driver,
@@ -175,7 +204,7 @@ export function describeSeats(seats: SeatCount): string {
 
 function passengerFindings(form: FormState, limits: PicnicLimits | null): Findings {
   const most = maxPassengers(limits)
-  const extra = form.passengerNames.length - most
+  const extra = form.passengers.length - most
   const seats = limits === null ? null : seatCount(form, limits.crewTakesSeats)
   return [
     finding('addPassenger', [extra > 0 ? tooManyPassengersMessage(extra, most) : null]),
@@ -187,10 +216,17 @@ function passengerFindings(form: FormState, limits: PicnicLimits | null): Findin
   ]
 }
 
-const FINDINGS: Record<DetailStep, (form: FormState, limits: PicnicLimits | null) => Findings> = {
-  trip: (form, limits) => [
-    finding('travelDate', [travelDateProblem(form, limits)]),
-    finding('departureTime', [departureProblem(form, limits)]),
+type FindingsFor = (
+  form: FormState,
+  limits: PicnicLimits | null,
+  lastDate: string | null,
+  now: number,
+) => Findings
+
+const FINDINGS: Record<DetailStep, FindingsFor> = {
+  trip: (form, limits, lastDate, now) => [
+    finding('travelDate', [travelDateProblem(form, limits, lastDate)]),
+    finding('departureTime', [departureProblem(form, limits, lastDate, now)]),
     finding('returnTime', [lateReturnProblem(form, limits), shortTripProblem(form, limits)]),
   ],
   vehicle: vehicleFindings,
@@ -203,12 +239,15 @@ const FINDINGS: Record<DetailStep, (form: FormState, limits: PicnicLimits | null
   passengers: passengerFindings,
 }
 
+/** `lastDate` is the last saved travel date of a rejected application, and null for any other. */
 export function ruleWarnings(
   step: DetailStep,
   form: FormState,
   limits: PicnicLimits | null,
+  lastDate: string | null = null,
+  now: number = Date.now(),
 ): FieldError[] {
-  return FINDINGS[step](form, limits).filter((item) => item !== null)
+  return FINDINGS[step](form, limits, lastDate, now).filter((item) => item !== null)
 }
 
 /** The message for a validity date that runs out before the trip, or is too far ahead. */

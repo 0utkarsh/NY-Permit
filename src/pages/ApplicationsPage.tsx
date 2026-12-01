@@ -3,12 +3,14 @@ import { Link } from 'react-router'
 import type { ApplicationListItem } from '../api/types.ts'
 import { useSession } from '../auth/sessionContext.ts'
 import { PageHeading } from '../components/PageHeading.tsx'
+import { ReviewNotice } from '../components/ReviewNotice.tsx'
 import { ResourceView } from '../components/ResourceView.tsx'
 import { StatusBadge } from '../components/StatusBadge.tsx'
 import { useLimits } from '../components/useLimits.ts'
 import { useResource } from '../components/useResource.ts'
 import { noticeNeeded } from '../domain/district.ts'
 import { formatDay, istDayAndTime } from '../domain/format.ts'
+import { displayName } from '../domain/names.ts'
 
 function DateBlock({ day }: { day: string }) {
   const date = new Date(`${day}T00:00:00Z`)
@@ -16,7 +18,7 @@ function DateBlock({ day }: { day: string }) {
   return (
     <div
       aria-hidden="true"
-      className="flex w-14 shrink-0 flex-col items-center overflow-hidden rounded-xl border border-slate-200 bg-white text-center shadow-xs sm:w-16"
+      className="flex w-14 shrink-0 flex-col self-start items-center overflow-hidden rounded-xl border border-slate-200 bg-white text-center shadow-xs sm:w-16"
     >
       <span className="w-full bg-brand-700 py-0.5 text-xs font-semibold tracking-wide text-white uppercase">
         {valid ? date.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }) : ''}
@@ -53,13 +55,16 @@ function ApplicationCard({ item }: { item: ApplicationListItem }) {
               </span>
               <span>
                 <span className="text-slate-500">Leader </span>
-                <span className="font-semibold">{item.picnic.leaderName}</span>
+                <span className="font-semibold">
+                  {displayName(item.picnic.leaderFirstName, item.picnic.leaderLastName)}
+                </span>
               </span>
             </p>
           )}
           <p className="hint mt-1">
             Reference <span className="inline-block">{item.referenceNo}</span>
           </p>
+          {item.status === 'SUBMITTED' && <ReviewNotice submittedAt={item.submittedAt} className="mt-2" />}
         </div>
       </div>
       <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">

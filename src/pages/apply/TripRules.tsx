@@ -1,6 +1,6 @@
 import type { PicnicLimits } from '../../api/types.ts'
 import type { Limits } from '../../components/useLimits.ts'
-import { dcDecides, returnRule, travelWindowPhrase, unpaidChallansBlock } from '../../domain/district.ts'
+import { dcDecides, monthsAhead, returnRule, travelWindowPhrase, unpaidChallansBlock } from '../../domain/district.ts'
 import type { FormState } from '../../domain/form.ts'
 import { formatDay, isCompleteDay, istDayAndTime } from '../../domain/format.ts'
 import { CATEGORY_LABELS, REVIEWING_OFFICER } from '../../domain/labels.ts'
@@ -9,6 +9,8 @@ import { departureHint, driveBand, type DriveBand } from './tripHints.ts'
 interface TripRulesProps {
   form: FormState
   limits: Limits
+  /** The last saved travel date of a rejected application, which can only move later. */
+  lastDate?: string | null
 }
 
 interface Band {
@@ -83,7 +85,7 @@ function homeBy({ form, limits: { limits, loading, failure } }: TripRulesProps):
 
 /** The permit rules with the server's own numbers, and where this trip falls among them. */
 export function TripRules(props: TripRulesProps) {
-  const { form } = props
+  const { form, lastDate = null } = props
   const { limits, failure } = props.limits
   if (limits === null) {
     return failure === null ? (
@@ -105,20 +107,22 @@ export function TripRules(props: TripRulesProps) {
   return (
     <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm">
       <dt className="text-slate-500">Travel date</dt>
-      <dd className="text-slate-900">{travelWindowPhrase(limits)}</dd>
+      <dd className="text-slate-900">{lastDate === null ? travelWindowPhrase(limits) : `Up to ${monthsAhead(limits)} ahead.`}</dd>
 
       <dt className="text-slate-500">Earliest date</dt>
       <dd>
-        <span className="block font-semibold text-slate-900">{formatDay(limits.earliestTravelDate)}</span>
+        <span className="block font-semibold text-slate-900">{formatDay(lastDate ?? limits.earliestTravelDate)}</span>
         <span className="block text-slate-600">
-          {notice !== null && notice.day === limits.earliestTravelDate && notice.time > limits.earliestDepartureTime
-            ? `If you apply today. That day, leave at ${notice.time} IST or later.`
-            : 'If you apply today.'}
+          {lastDate !== null
+            ? 'Your last saved date. It can only move later.'
+            : notice !== null && notice.day === limits.earliestTravelDate && notice.time > limits.earliestDepartureTime
+              ? `If you apply today. That day, leave at ${notice.time} IST or later.`
+              : 'If you apply today.'}
         </span>
       </dd>
 
       <dt className="text-slate-500">Leave</dt>
-      <dd className="text-slate-900">{departureHint(form.travelDate, limits)}</dd>
+      <dd className="text-slate-900">{departureHint(form.travelDate, limits, lastDate !== null)}</dd>
 
       <dt className="text-slate-500">Home by</dt>
       <dd>

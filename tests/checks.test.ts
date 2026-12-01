@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { PicnicLimits } from '../src/api/types.ts'
 import { replacementMessage, ruleWarnings, seatCount, validityProblem } from '../src/domain/checks.ts'
 import { istDayAndTime } from '../src/domain/format.ts'
-import { emptyForm, stepProblems, type DetailStep, type FormState } from '../src/domain/form.ts'
+import { emptyForm, emptyPerson, stepProblems, type DetailStep, type FormState } from '../src/domain/form.ts'
 import { OTHER_LICENCE } from '../src/domain/licence.ts'
 import { MESSAGES } from '../src/domain/validation.ts'
 import {
@@ -27,6 +27,12 @@ const LIMITS: PicnicLimits = {
   excludedVehicleCategories: ['CAR'],
   crewTakesSeats: true,
 }
+
+const nameOf = (words: string) => {
+  const [firstName = '', lastName = ''] = words.split(' ')
+  return { firstName, lastName }
+}
+const named = (name: string) => ({ ...emptyPerson(), name: nameOf(name), age: '30', gender: 'OTHER' as const })
 
 function form(change: (draft: FormState) => void): FormState {
   const draft = emptyForm()
@@ -186,8 +192,8 @@ test('a hidden answer about the licence covering the vehicle is not warned about
 test('more passengers than the limit block the step, with the default limit when there are no limits', () => {
   const listed = (count: number) =>
     form((draft) => {
-      draft.leaderName = 'Ananya Das'
-      draft.passengerNames = Array.from({ length: count }, (_, row) => (row === 0 ? 'Ananya Das' : 'Bo'))
+      draft.leaderName = nameOf('Ananya Das')
+      draft.passengers = Array.from({ length: count }, (_, row) => named(row === 0 ? 'Ananya Das' : 'Bo Roy'))
     })
   const small = { ...LIMITS, maxPassengers: 3 }
   assert.equal(messages('passengers', listed(3), small).addPassenger, undefined)
@@ -204,14 +210,15 @@ test('more passengers than the limit block the step, with the default limit when
 test('the driver and handyman take seats only when the server says they do', () => {
   const group = form((draft) => {
     draft.vehicle.seatingCapacity = '4'
-    draft.passengerNames = ['A', 'B', 'C']
-    draft.handymanName = 'H'
+    draft.passengers = ['A', 'B', 'C'].map(named)
+    draft.handyman = named('H')
   })
   assert.equal(seatCount(group, true).total, 5)
   assert.match(messages('passengers', group).seats ?? '', /the driver \+ the handyman need 5 seats.*has 4/)
   assert.deepEqual(messages('passengers', group, { ...LIMITS, crewTakesSeats: false }), {})
   assert.deepEqual(messages('passengers', group, null), {})
-  group.handymanName = `${String.fromCodePoint(0x200b)} ${String.fromCodePoint(0x200e)}`
+  const blank = `${String.fromCodePoint(0x200b)} ${String.fromCodePoint(0x200e)}`
+  group.handyman = { ...emptyPerson(), name: { firstName: blank, lastName: blank } }
   assert.equal(seatCount(group, true).handyman, 0)
   assert.equal(seatCount(group, true).total, 4)
 })
@@ -248,16 +255,16 @@ test("problems come in page order, a field's own problem before its warning", ()
   const problems = stepProblems('trip', draft, ruleWarnings('trip', draft, LIMITS))
   assert.deepEqual(
     problems.slice(0, 5).map((problem) => problem.field),
-    ['leaderName', 'travelDate', 'departureTime', 'returnTime', 'driveMinutes'],
+    ['leaderName.firstName', 'leaderName.lastName', 'travelDate', 'departureTime', 'returnTime'],
   )
-  assert.match(problems[1]?.message ?? '', /Too soon/)
-  assert.equal(problems[4]?.message, 'Choose how long the drive takes, one way.')
+  assert.match(problems[2]?.message ?? '', /Too soon/)
+  assert.equal(problems[5]?.message, 'Choose how long the drive takes, one way.')
   const leaderMessages = (leaderName: string) =>
-    stepProblems('trip', { ...draft, leaderName }, [{ field: 'leaderName', message: 'warning' }])
-      .filter((problem) => problem.field === 'leaderName')
+    stepProblems('trip', { ...draft, leaderName: nameOf(leaderName) }, [{ field: 'leaderName.firstName', message: 'warning' }])
+      .filter((problem) => problem.field === 'leaderName.firstName')
       .map((problem) => problem.message)
-  assert.deepEqual(leaderMessages(''), ["Enter the group leader's name."])
-  assert.deepEqual(leaderMessages('A'), [MESSAGES.personName])
+  assert.deepEqual(leaderMessages(''), ["Enter the group leader's first name."])
+  assert.deepEqual(leaderMessages('A1 Das'), [MESSAGES.firstName])
   assert.deepEqual(leaderMessages('Ananya Das'), ['warning'])
   const unpaid = (onRecord: string, unpaidCount: string) => {
     const vehicle = form((change) => {
@@ -270,11 +277,20 @@ test("problems come in page order, a field's own problem before its warning", ()
   assert.equal(unpaid('1', '2'), 'Unpaid challans cannot be more than challans on record.')
   assert.equal(unpaid('1', '1'), 'Every unpaid challan must be paid before you can apply.')
   const seats = stepProblems('passengers', emptyForm(), [{ field: 'seats', message: 'full' }])
-  assert.deepEqual(seats.map((problem) => problem.field), ['passengerNames.0', 'seats'])
+  assert.deepEqual(
+    seats.map((problem) => problem.field),
+    ['passengers.0.firstName', 'passengers.0.lastName', 'passengers.0.age', 'passengers.0.gender', 'seats'],
+  )
 })
 
 test('server failures are placed on the steps that can fix them', () => {
-  const failure = (code: string, message = 'm') => ({ code, clause: '§', message })
+  const failure = (code: string, message = 'm') => ({
+    code,
+    outcome: 'BLOCK' as const,
+    clause: '§',
+    conditions: null,
+    message,
+  })
   assert.deepEqual(stepsFor(failure('DUPLICATE')), ['vehicle', 'driver', 'trip'])
   assert.equal(failuresFor('driver', [failure('DUPLICATE'), failure('LATE_RETURN')]).length, 1)
   assert.deepEqual(
@@ -290,4 +306,42 @@ test('server failures are placed on the steps that can fix them', () => {
   const aadhaar = failure('DOCUMENT_MISSING', 'DRIVER_AADHAAR: photo is missing.')
   assert.equal(documentOf(aadhaar), 'DRIVER_AADHAAR')
   assert.equal(readableMessage(aadhaar), "Driver's Aadhaar (masked): photo is missing.")
+})
+
+// After a rejection, with 3 January as the last saved date.
+const NOON = Date.parse('2027-01-02T06:30:00Z')
+const afterRejection = (draft: FormState, limits: PicnicLimits | null = LIMITS, now = NOON) =>
+  Object.fromEntries(ruleWarnings('trip', draft, limits, '2027-01-03', now).map((w) => [w.field, w.message]))
+
+test('after a rejection the date stays or moves later, whatever the notice period', () => {
+  assert.equal(afterRejection(trip('2027-01-03', '07:00')).travelDate, undefined)
+  assert.equal(afterRejection(trip('2027-01-03', '07:00')).departureTime, undefined)
+  assert.equal(afterRejection(trip('2027-01-04', '07:00')).travelDate, undefined)
+  assert.match(afterRejection(trip('2027-01-02')).travelDate ?? '', /only stay the same or move later.*3 Jan/)
+  assert.equal(afterRejection(trip('2027-01-05', '07:00')).departureTime, undefined)
+  // The rest of the rules still hold.
+  assert.equal(afterRejection(trip('2027-01-03', '06:14')).departureTime, 'Departure cannot be before 06:15.')
+  assert.match(afterRejection(trip('2027-01-03', '07:00', '19:46')).returnTime ?? '', /home by 19:45/)
+})
+
+test('after a rejection a later date is not saved without knowing the latest one allowed', () => {
+  assert.match(afterRejection(trip('2027-01-04'), null).travelDate ?? '', /could not be checked/)
+  assert.equal(afterRejection(trip('2027-01-03'), null).travelDate, undefined)
+  const far = trip('2027-03-01')
+  const window = { today: '2027-01-02', latestTravelDate: '2027-02-28', maxAdvanceMonths: 2 }
+  const problems = stepProblems('trip', far, ruleWarnings('trip', far, LIMITS, '2027-01-03', NOON), window)
+  assert.equal(
+    problems.find((problem) => problem.field === 'travelDate')?.message,
+    'Choose a travel date within the next 2 months.',
+  )
+})
+
+test('after a rejection a departure that has passed is refused, even without the limits', () => {
+  const ten = Date.parse('2027-01-03T04:30:00Z') // 10:00 in India
+  for (const limits of [LIMITS, null]) {
+    assert.match(afterRejection(trip('2027-01-03', '09:59'), limits, ten).departureTime ?? '', /already passed/)
+    assert.match(afterRejection(trip('2027-01-03', '10:00'), limits, ten).departureTime ?? '', /already passed/)
+    assert.equal(afterRejection(trip('2027-01-03', '10:01'), limits, ten).departureTime, undefined)
+  }
+  assert.equal(afterRejection(trip('2027-01-04', '09:00'), LIMITS, ten).departureTime, undefined)
 })

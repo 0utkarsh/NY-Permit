@@ -59,7 +59,8 @@ export function StatusTimeline({ steps }: { steps: TimelineStep[] }) {
         const next = steps[index + 1]
         return (
           <li
-            key={step.title}
+            // A rejected application can be submitted and rejected more than once.
+            key={`${String(index)} ${step.title}`}
             className="relative flex gap-4 pb-6 last:pb-0"
             aria-current={step.state === 'current' ? 'step' : undefined}
           >

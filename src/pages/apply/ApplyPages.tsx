@@ -1,6 +1,7 @@
 import { Navigate, useLocation } from 'react-router'
 import { ResourceView } from '../../components/ResourceView.tsx'
 import { useApplication, useApplicationId } from '../../components/useApplication.ts'
+import { canSubmit } from '../../domain/changes.ts'
 import { ApplicationWizard } from './ApplicationWizard.tsx'
 import { WIZARD_STEPS } from './steps.ts'
 
@@ -17,10 +18,14 @@ function EditDraft() {
     <div className={resource.status === 'ready' ? undefined : 'page'}>
       <ResourceView resource={resource} onRetry={reload}>
         {(application) =>
-          application.status === 'DRAFT' ? (
+          canSubmit(application) ? (
             <ApplicationWizard
               draft={application}
-              initialStep={WIZARD_STEPS.find((step) => step === requested) ?? 'review'}
+              // A rejected application is gone through from the start, as it may need answers it never had.
+              initialStep={
+                WIZARD_STEPS.find((step) => step === requested) ??
+                (application.status === 'REJECTED' ? 'trip' : 'review')
+              }
               reopened={reopened === true}
             />
           ) : (

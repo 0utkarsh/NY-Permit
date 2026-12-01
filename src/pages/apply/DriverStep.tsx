@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ChoiceField, TextField, YesNoField } from '../../components/fields.tsx'
+import { NameFields } from '../../components/NameFields.tsx'
 import type { FormState } from '../../domain/form.ts'
 import {
   asksCover,
@@ -50,7 +51,7 @@ export function DriverStep({ form, errorFor, onChange, limits }: StepProps) {
     }))
   }
 
-  const bind = (key: 'name' | 'mobileNumber' | 'licenceNo' | 'licenceClass' | 'licenceClassOther') => ({
+  const bind = (key: 'mobileNumber' | 'licenceNo' | 'licenceClass' | 'licenceClassOther') => ({
     name: `driver.${key}`,
     value: form.driver[key],
     error: errorFor(`driver.${key}`),
@@ -70,12 +71,15 @@ export function DriverStep({ form, errorFor, onChange, limits }: StepProps) {
         icon="wheel"
         intro="The person who will drive on the day. The same driver cannot be on two permits for one date."
       >
-        <TextField
-          {...bind('name')}
-          label="Driver's name"
-          autoCapitalize="words"
-          spellCheck={false}
+        <NameFields
+          name="driver.name"
+          legend="Enter the driver's name"
           maxLength={FIELD_LIMITS.personName.max}
+          value={form.driver.name}
+          errorFor={errorFor}
+          onChange={(name) => {
+            set('name', name)
+          }}
         />
         <div className="sm:[&_.input]:max-w-xs">
           <TextField

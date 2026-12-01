@@ -2,6 +2,7 @@ import { useId } from 'react'
 import { Link } from 'react-router'
 import type { Application } from '../api/types.ts'
 import { formatDay } from '../domain/format.ts'
+import { displayName } from '../domain/names.ts'
 import { StatusBadge } from './StatusBadge.tsx'
 
 /** The few facts that identify the trip, as a reminder of what is about to be sent. */
@@ -14,8 +15,8 @@ export function SubmitSummary({ application }: { application: Application }) {
     ['Travel date', formatDay(trip.travelDate)],
     ['Leave and return', `${trip.departureTime} to ${trip.returnTime} IST`],
     ['Vehicle', trip.vehicle.registrationNo],
-    ['Driver', trip.driver.name],
-    ['Passengers', String(trip.passengerNames.length)],
+    ['Driver', displayName(trip.driver.firstName, trip.driver.lastName)],
+    ['Passengers', String(trip.passengers.length)],
   ]
   return (
     <section aria-labelledby={heading} className="card">
@@ -35,7 +36,10 @@ export function SubmitSummary({ application }: { application: Application }) {
       </dl>
       <p className="hint mt-4 border-t border-slate-100 pt-3">
         Reference <span className="inline-block">{application.referenceNo}</span>. To change anything,{' '}
-        <Link to={`/applications/${application.applicationId}/edit`}>go back to the review</Link>.
+        <Link to={`/applications/${application.applicationId}/edit`} state={{ step: 'review' }}>
+          go back to the review
+        </Link>
+        .
       </p>
     </section>
   )

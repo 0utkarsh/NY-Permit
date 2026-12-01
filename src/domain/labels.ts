@@ -1,4 +1,5 @@
 import type {
+  Gender,
   PermitDocumentType,
   PermitStatus,
   VehicleCategory,
@@ -31,6 +32,12 @@ export const CATEGORY_IN_WORDS: Record<VehicleCategory, string> = {
 export const USAGE_LABELS: Record<VehicleUsage, string> = {
   PRIVATE_USE: 'Private use',
   HIRED: 'Hired',
+}
+
+export const GENDER_LABELS: Record<Gender, string> = {
+  MALE: 'Male',
+  FEMALE: 'Female',
+  OTHER: 'Other',
 }
 
 export const STATUS_LABELS: Record<PermitStatus, string> = {

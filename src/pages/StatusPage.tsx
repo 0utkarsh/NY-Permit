@@ -14,9 +14,18 @@ import { StatusNextSteps, type NextStep } from '../components/StatusNextSteps.ts
 import { StatusTimeline, type TimelineStep } from '../components/StatusTimeline.tsx'
 import { useApplication } from '../components/useApplication.ts'
 import { useLimits } from '../components/useLimits.ts'
-import { CHANGE_WARNING, changeState, lockedMessage } from '../domain/changes.ts'
+import {
+  attemptsMessage,
+  CHANGE_WARNING,
+  changeState,
+  lockedMessage,
+  RESUBMITTED_MESSAGE,
+  rejectionsOf,
+} from '../domain/changes.ts'
 import { earliestTravelDate } from '../domain/district.ts'
 import { formatDay, formatInstant } from '../domain/format.ts'
+import { displayName } from '../domain/names.ts'
+import { reviewMessage } from '../domain/review.ts'
 import { DC_NOTE, REVIEWING_OFFICER } from '../domain/labels.ts'
 import { Icon } from './apply/Icon.tsx'
 
@@ -49,9 +58,13 @@ function meaningOf(status: Decided, application: Application): string {
         ? 'Print the pass and carry it in the vehicle.'
         : `You can travel on ${formatDay(trip.travelDate)}. Print the pass and carry it in the vehicle.`
     case 'REJECTED':
-      return (application.decisionReason ?? null) === null
-        ? 'Travel is not permitted on this application.'
-        : 'Travel is not permitted on this application. The reason is given below.'
+      return [
+        'Travel is not permitted on this application.',
+        rejectionsOf(application).length === 0 ? null : 'The reason is given below.',
+        changeState(application) === 'reapply' ? 'You can change it and submit it again.' : null,
+      ]
+        .filter((part) => part !== null)
+        .join(' ')
     case 'WITHDRAWN':
       return 'Travel is not permitted on this application.'
   }
@@ -59,10 +72,17 @@ function meaningOf(status: Decided, application: Application): string {
 
 function timelineOf(status: Decided, application: Application): TimelineStep[] {
   const decidedAt = application.decidedAt ?? null
+  // The last rejection of a rejected application is its present state; the rest were followed by another try.
+  const rejections = rejectionsOf(application)
+  const earlier = status === 'REJECTED' ? rejections.slice(0, -1) : rejections
   const reviewer = application.approvalLevel === 'DC' ? 'the District Commissioner' : `the ${REVIEWING_OFFICER}`
   const start: TimelineStep[] = [
     { title: 'Draft saved', state: 'done' },
     { title: 'Submitted', state: 'done', detail: 'Confirmed with OTPs from you and the vehicle owner' },
+    ...earlier.flatMap(({ rejectedAt }): TimelineStep[] => [
+      { title: 'Rejected', state: 'done', tone: 'bad', at: rejectedAt },
+      { title: 'Submitted again', state: 'done' },
+    ]),
   ]
   const decision: TimelineStep[] = hasDecision(application)
     ? [{ title: 'Decision made', state: 'done', at: decidedAt }]
@@ -72,15 +92,36 @@ function timelineOf(status: Decided, application: Application): TimelineStep[] {
       return [
         ...start,
         { title: 'Under review', state: 'current', detail: `With ${reviewer}` },
-        { title: 'Decision', state: 'upcoming', detail: 'Shown here when it is made' },
+        { title: 'Decision', state: 'upcoming', detail: reviewMessage(null) },
       ]
     case 'APPROVED':
       return [...start, { title: 'Approved', state: 'done', tone: 'good', at: decidedAt }]
     case 'REJECTED':
-      return [...start, { title: 'Rejected', state: 'done', tone: 'bad', at: decidedAt }]
+      return [
+        ...start,
+        { title: 'Rejected', state: 'done', tone: 'bad', at: decidedAt ?? rejections.at(-1)?.rejectedAt ?? null },
+      ]
     case 'WITHDRAWN':
       return [...start, ...decision, { title: 'Withdrawn', state: 'done', tone: 'warn' }]
   }
+}
+
+function reapplySteps(application: Application): NextStep[] {
+  return [
+    {
+      title: 'Edit the application',
+      body: 'Put the problem right and replace any photos that need it. It keeps its reference number.',
+    },
+    {
+      title: 'Submit it again',
+      body: [
+        'You and the vehicle owner get new OTPs, and it is reviewed again.',
+        attemptsMessage(application.resubmissionsLeft),
+      ]
+        .filter((part) => part !== null)
+        .join(' '),
+    },
+  ]
 }
 
 function nextStepsOf(status: Decided, application: Application): NextStep[] {
@@ -117,14 +158,18 @@ function nextStepsOf(status: Decided, application: Application): NextStep[] {
       ]
     case 'REJECTED':
       return [
-        ...((application.decisionReason ?? null) === null
+        ...(rejectionsOf(application).length === 0
           ? []
           : [{ title: 'Read the reason', body: 'It explains why the trip was not approved.' }]),
-        { title: 'This application is closed', body: 'It cannot be changed or used for the trip.' },
-        {
-          title: 'Apply again if you can fix the problem',
-          body: 'Start a new application with the problem put right. It is checked again from the start.',
-        },
+        ...(changeState(application) === 'reapply'
+          ? reapplySteps(application)
+          : [
+              { title: 'This application is closed', body: 'It cannot be changed or used for the trip.' },
+              {
+                title: 'Apply again if you can fix the problem',
+                body: 'Start a new application with the problem put right. It is checked again from the start.',
+              },
+            ]),
       ]
     case 'WITHDRAWN':
       return [
@@ -139,16 +184,48 @@ function nextStepsOf(status: Decided, application: Application): NextStep[] {
   }
 }
 
+/** Every reason the application was rejected for, the latest first. */
+function Rejections({ application }: { application: Application }) {
+  const rejections = [...rejectionsOf(application)].reverse()
+  if (rejections.length === 0) return null
+  const title =
+    application.status !== 'REJECTED'
+      ? 'Why it was rejected before'
+      : rejections.length === 1
+        ? 'Reason for the decision'
+        : 'Reasons for the decisions'
+  return (
+    <Card title={title}>
+      <ol className="space-y-4">
+        {rejections.map(({ reason, rejectedAt }, index) => (
+          // The list only ever grows, and reasons and times can repeat.
+          <li key={rejections.length - index}>
+            <blockquote
+              className={`rounded-lg border-l-4 bg-slate-50 px-4 py-3 break-words whitespace-pre-wrap text-slate-800 ${
+                application.status === 'REJECTED' && index === 0 ? 'border-red-600' : 'border-slate-300'
+              }`}
+            >
+              {reason.trim() === '' ? 'No reason was given.' : reason}
+            </blockquote>
+            {rejectedAt !== null && (
+              <p className="hint mt-2">
+                Rejected on <time dateTime={rejectedAt}>{formatInstant(rejectedAt)}</time>
+              </p>
+            )}
+          </li>
+        ))}
+      </ol>
+    </Card>
+  )
+}
+
+/** The reason for a decision other than a rejection. */
 function Decision({ application }: { application: Application }) {
   const { status, decisionReason, decidedAt } = application
-  if (decisionReason === null || decisionReason === undefined) return null
+  if (status === 'REJECTED' || decisionReason === null || decisionReason === undefined) return null
   return (
     <Card title={status === 'WITHDRAWN' ? 'Decision made before withdrawal' : 'Reason for the decision'}>
-      <blockquote
-        className={`rounded-lg border-l-4 bg-slate-50 px-4 py-3 break-words whitespace-pre-wrap text-slate-800 ${
-          status === 'REJECTED' ? 'border-red-600' : 'border-slate-300'
-        }`}
-      >
+      <blockquote className="rounded-lg border-l-4 border-slate-300 bg-slate-50 px-4 py-3 break-words whitespace-pre-wrap text-slate-800">
         {decisionReason}
       </blockquote>
       {decidedAt !== null && decidedAt !== undefined && (
@@ -199,19 +276,19 @@ function StatusSummary({ status, application }: { status: Decided; application: 
   )
 }
 
-/** Why the application can no longer be changed, which depends on the notice period now in force. */
-function LockedNotice({ travelDate, refused }: { travelDate: string | null; refused: boolean }) {
-  const { limits, loading } = useLimits('', 'status')
-  if (loading) return null
-  const message = lockedMessage(travelDate, earliestTravelDate(limits))
-  return refused ? (
-    <Alert tone="error">{message}</Alert>
-  ) : (
+function Notice({ children }: { children: string }) {
+  return (
     <p className="callout flex items-start gap-3">
       <Icon name="info" className="mt-0.5 text-brand-700" />
-      <span>{message}</span>
+      <span>{children}</span>
     </p>
   )
+}
+
+/** Why the application can no longer be changed, which depends on the notice period now in force. */
+function LockedNotice({ travelDate }: { travelDate: string | null }) {
+  const { limits, loading } = useLimits('', 'status')
+  return loading ? null : <Notice>{lockedMessage(travelDate, earliestTravelDate(limits))}</Notice>
 }
 
 interface StatusViewProps {
@@ -241,7 +318,11 @@ function StatusView(props: StatusViewProps) {
   const justSubmitted = status === 'SUBMITTED' && Reflect.get(Object(location.state), 'submitted') === true
   const canWithdraw = status === 'SUBMITTED' || status === 'APPROVED'
   const applyAgain =
-    status === 'REJECTED' || status === 'WITHDRAWN' ? (
+    change === 'reapply' ? (
+      <Link className="btn btn-primary w-full sm:w-auto" to={`/applications/${applicationId}/edit`}>
+        Edit and reapply
+      </Link>
+    ) : status === 'REJECTED' || status === 'WITHDRAWN' ? (
       <Link className="btn btn-primary w-full sm:w-auto" to="/apply">
         Start a new application
       </Link>
@@ -281,6 +362,7 @@ function StatusView(props: StatusViewProps) {
       {justWithdrawn && <Alert tone="success">Your application is withdrawn.</Alert>}
       <StatusSummary status={status} application={application} />
       <Decision application={application} />
+      <Rejections application={application} />
       <StatusNextSteps steps={nextStepsOf(status, application)} action={applyAgain} />
       <Card title="Your application">
         <Facts
@@ -293,7 +375,7 @@ function StatusView(props: StatusViewProps) {
                   ['Departure and planned return', `${trip.departureTime} to ${trip.returnTime} IST`] as [string, string],
                   ['Picnic spot', trip.spot] as [string, string],
                   ['Vehicle', trip.vehicle.registrationNo] as [string, string],
-                  ['Group leader', trip.leaderName] as [string, string],
+                  ['Group leader', displayName(trip.leaderFirstName, trip.leaderLastName)] as [string, string],
                 ]),
           ]}
         />
@@ -319,8 +401,9 @@ function StatusView(props: StatusViewProps) {
           </button>
         </section>
       )}
-      {change === null && changeRefused !== null && <Alert tone="error">{changeRefused}</Alert>}
-      {change === 'locked' && <LockedNotice travelDate={trip?.travelDate ?? null} refused={changeRefused !== null} />}
+      {change !== 'open' && changeRefused !== null && <Alert tone="error">{changeRefused}</Alert>}
+      {change === 'locked' && changeRefused === null && <LockedNotice travelDate={trip?.travelDate ?? null} />}
+      {change === 'resubmitted' && <Notice>{RESUBMITTED_MESSAGE}</Notice>}
       {canWithdraw && (
         <section aria-labelledby={withdrawHeading} className="rounded-xl border border-slate-200 p-5 sm:p-6">
           <h2 id={withdrawHeading} className="card-title">

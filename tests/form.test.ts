@@ -5,6 +5,7 @@ import { travelWindow } from '../src/domain/district.ts'
 import { formatDay, formatInstant } from '../src/domain/format.ts'
 import {
   emptyForm,
+  emptyPerson,
   formFromDetails,
   stepProblems,
   toDetails,
@@ -12,17 +13,31 @@ import {
   withoutRowsFrom,
   type DetailStep,
   type FormState,
+  type PersonForm,
 } from '../src/domain/form.ts'
 import { LICENCE_MISMATCH, licenceRules, OTHER_LICENCE } from '../src/domain/licence.ts'
+import { displayName, toSavedName, type PersonName } from '../src/domain/names.ts'
 import { MESSAGES } from '../src/domain/validation.ts'
 
 const DATES = travelWindow(null, '2026-11-28')
+
+/** The last word is the last name. */
+function nameOf(words: string): PersonName {
+  const [, firstName = words, lastName = ''] = /^(.*\S)\s+(\S+)$/.exec(words) ?? []
+  return { firstName, lastName }
+}
+
+const person = (name: string, age = '30', gender: PersonForm['gender'] = 'FEMALE'): PersonForm => ({
+  name: nameOf(name),
+  age,
+  gender,
+})
 
 // Fake values: every number is built from repeated digits, typed the way people type them.
 function completeForm(): FormState {
   return {
     ...emptyForm(),
-    leaderName: '  Fake  Leader ',
+    leaderName: { firstName: '  Fake ', lastName: ' Leader ' },
     travelDate: '2027-01-10',
     departureTime: '07:30',
     returnTime: '15:00',
@@ -37,7 +52,7 @@ function completeForm(): FormState {
       category: 'SUV_VAN',
       usage: 'HIRED',
       seatingCapacity: '7',
-      ownerName: 'Fake Owner',
+      ownerName: nameOf('Fake Owner'),
       ownerMobileNumber: '+91 99999 99999',
       fitnessRequired: true,
       permitRequired: false,
@@ -45,7 +60,7 @@ function completeForm(): FormState {
     },
     challans: { onRecord: '0', unpaid: '0', unpaidAmount: '0' },
     driver: {
-      name: 'Fake Driver',
+      name: nameOf('Fake Driver'),
       mobileNumber: `0${'6'.repeat(10)}`,
       licenceNo: 'xx00 2000 0000000',
       licenceClass: 'LMV',
@@ -56,8 +71,8 @@ function completeForm(): FormState {
       medicallyFit: true,
       knowsRoute: true,
     },
-    handymanName: '   ',
-    passengerNames: ['Fake Leader', ' Fake Passenger '],
+    handyman: { ...emptyPerson(), name: { firstName: '  ', lastName: ' ' } },
+    passengers: [person('Fake Leader'), person('Fake Passenger', ' 7 ', 'MALE')],
   }
 }
 
@@ -67,7 +82,12 @@ const problemsOn = (step: DetailStep, form: FormState) =>
 test('complete input becomes request details with numbers, normalised text and no handyman', () => {
   const details = toDetails(completeForm(), DATES)
   assert.ok(details)
-  assert.equal(details.leaderName, 'Fake Leader')
+  assert.equal(details.leaderFirstName, 'Fake')
+  assert.equal(details.leaderLastName, 'Leader')
+  assert.equal(details.vehicle.ownerFirstName, 'Fake')
+  assert.equal(details.vehicle.ownerLastName, 'Owner')
+  assert.equal(details.driver.firstName, 'Fake')
+  assert.equal(details.driver.lastName, 'Driver')
   assert.equal(details.driveMinutes, 40)
   assert.equal(details.vehicle.seatingCapacity, 7)
   assert.equal(details.vehicle.registrationNo, 'XX00XX0000')
@@ -75,8 +95,11 @@ test('complete input becomes request details with numbers, normalised text and n
   assert.equal(details.driver.mobileNumber, '6666666666')
   assert.equal(details.driver.licenceNo, 'XX0020000000000')
   assert.deepEqual(details.challans, { onRecord: 0, unpaid: 0, unpaidAmount: 0 })
-  assert.equal(details.handymanName, null)
-  assert.deepEqual(details.passengerNames, ['Fake Leader', 'Fake Passenger'])
+  assert.deepEqual(details.passengers, [
+    { firstName: 'Fake', lastName: 'Leader', age: 30, gender: 'FEMALE' },
+    { firstName: 'Fake', lastName: 'Passenger', age: 7, gender: 'MALE' },
+  ])
+  assert.equal(details.handyman, null)
   assert.equal(details.driver.suspended, false)
 })
 
@@ -129,7 +152,7 @@ test('an empty form preselects no declaration and no count', () => {
   const vehicle = validateStep('vehicle', empty).map((error) => error.field)
   assert.ok(vehicle.includes('vehicle.fitnessRequired'))
   assert.ok(vehicle.includes('challans.unpaid'))
-  assert.equal(validateStep('driver', empty).length, 8)
+  assert.equal(validateStep('driver', empty).length, 9)
 })
 
 test('filling in the request does not itself apply permit rules', () => {
@@ -148,27 +171,27 @@ test('badly formed numbers and blank passenger rows are pointed out', () => {
   const form = completeForm()
   form.vehicle.ownerMobileNumber = '12345'
   form.challans.unpaidAmount = '12.5'
-  form.passengerNames = ['Fake Leader', ' ']
+  form.passengers = [person('Fake Leader'), person(' ')]
   assert.deepEqual(
     validateStep('vehicle', form, DATES).map((error) => error.field),
     ['vehicle.ownerMobileNumber', 'challans.unpaidAmount'],
   )
   assert.deepEqual(
     validateStep('passengers', form, DATES).map((error) => error.field),
-    ['passengerNames.1'],
+    ['passengers.1.firstName', 'passengers.1.lastName'],
   )
-  form.passengerNames = []
+  form.passengers = []
   assert.equal(validateStep('passengers', form, DATES)[0]?.field, 'addPassenger')
 })
 
 test('an empty answer is asked for first; a badly formed one is then described', () => {
   const form = completeForm()
-  form.leaderName = ' '
-  assert.equal(problemsOn('trip', form).leaderName, "Enter the group leader's name.")
-  form.leaderName = 'A'
-  assert.equal(problemsOn('trip', form).leaderName, MESSAGES.personName)
-  form.leaderName = 'অনন্যা দাস'
-  form.passengerNames = ['অনন্যা দাস']
+  form.leaderName = { firstName: ' ', lastName: '' }
+  assert.equal(problemsOn('trip', form)['leaderName.firstName'], "Enter the group leader's first name.")
+  form.leaderName = { firstName: 'A1', lastName: '' }
+  assert.equal(problemsOn('trip', form)['leaderName.firstName'], MESSAGES.firstName)
+  form.leaderName = { firstName: 'অনন্যা', lastName: 'দাস' }
+  form.passengers = [person('অনন্যা দাস')]
   assert.deepEqual(problemsOn('trip', form), {})
   assert.deepEqual(problemsOn('passengers', form), {})
 })
@@ -314,7 +337,7 @@ test('the challan answers have to agree with each other', () => {
 test('the vehicle and driver numbers follow the RC and licence formats', () => {
   const form = completeForm()
   form.vehicle.registrationNo = '22 BH 1234 AB'
-  form.vehicle.ownerName = 'Purbanchal Bus Service Pvt. Ltd.'
+  form.vehicle.ownerName = { firstName: 'Purbanchal Bus Service Pvt.', lastName: 'Ltd.' }
   assert.deepEqual(problemsOn('vehicle', form), {})
   form.vehicle.registrationNo = 'AS01ABCD1234'
   form.vehicle.ownerMobileNumber = '5555555555'
@@ -335,80 +358,186 @@ test('the vehicle and driver numbers follow the RC and licence formats', () => {
 
 test('the group leader must be listed as a passenger; the same name twice does not block', () => {
   const form = completeForm()
-  form.passengerNames = ['Fake Passenger']
+  form.passengers = [person('Fake Passenger')]
   assert.deepEqual(problemsOn('passengers', form), {
-    'passengerNames.0': "List the group leader, Fake Leader, as a passenger, or change the leader's name.",
+    'passengers.0.firstName': "List the group leader, Fake Leader, as a passenger, or change the leader's name.",
   })
-  form.passengerNames = ['fake leader', 'Fake  Passenger', 'fake passenger']
+  form.passengers = [person('fake leader'), person('Fake  Passenger'), person('fake passenger')]
   assert.deepEqual(problemsOn('passengers', form), {})
   assert.ok(toDetails(form, DATES))
 })
 
 test("a missing leader is pointed out on the first passenger, after that row's own problem and before later rows", () => {
   const form = completeForm()
-  form.passengerNames = ['F', 'Fake Passenger', 'G']
+  form.passengers = [person('F1 Das'), person('Fake Passenger'), person('G1 Das')]
   const leader = "List the group leader, Fake Leader, as a passenger, or change the leader's name."
   const expected = [
-    { field: 'passengerNames.0', message: `Passenger 1: ${MESSAGES.personName}` },
-    { field: 'passengerNames.0', message: leader },
-    { field: 'passengerNames.2', message: `Passenger 3: ${MESSAGES.personName}` },
+    { field: 'passengers.0.firstName', message: `Passenger 1: ${MESSAGES.firstName}` },
+    { field: 'passengers.0.firstName', message: leader },
+    { field: 'passengers.2.firstName', message: `Passenger 3: ${MESSAGES.firstName}` },
   ]
   assert.deepEqual(validateStep('passengers', form, DATES), expected)
   assert.deepEqual(stepProblems('passengers', form, [{ field: 'seats', message: 'full' }], DATES), [
     ...expected,
     { field: 'seats', message: 'full' },
   ])
-  form.passengerNames = []
+  form.passengers = []
   assert.deepEqual(validateStep('passengers', form, DATES), [{ field: 'addPassenger', message: 'Add at least one passenger.' }])
 })
 
 test('the same message on several fields of the passengers page names the field', () => {
   const form = completeForm()
-  form.passengerNames = ['Fake Leader', 'Fake2', ' ', 'B@d']
-  form.handymanName = 'H2'
+  form.passengers = [person('Fake Leader'), person('Fake2 Das'), person(' '), person('B@d Das', '', '')]
+  form.handyman = person('H2 Das')
   assert.deepEqual(validateStep('passengers', form, DATES), [
-    { field: 'passengerNames.1', message: `Passenger 2: ${MESSAGES.personName}` },
-    { field: 'passengerNames.2', message: 'Enter a name for passenger 3, or remove the row.' },
-    { field: 'passengerNames.3', message: `Passenger 4: ${MESSAGES.personName}` },
-    { field: 'handymanName', message: `Handyman: ${MESSAGES.personName}` },
+    { field: 'passengers.1.firstName', message: `Passenger 2: ${MESSAGES.firstName}` },
+    { field: 'passengers.2.firstName', message: 'Enter a first name for passenger 3, or remove the row.' },
+    { field: 'passengers.2.lastName', message: 'Enter a last name for passenger 3.' },
+    { field: 'passengers.3.firstName', message: `Passenger 4: ${MESSAGES.firstName}` },
+    { field: 'passengers.3.age', message: 'Passenger 4: Enter the age.' },
+    { field: 'passengers.3.gender', message: 'Passenger 4: Choose the gender.' },
+    { field: 'handyman.firstName', message: `Handyman: ${MESSAGES.firstName}` },
   ])
 })
 
-test('a handyman is optional, but a name given for one is checked', () => {
+test('a handyman is optional, but anything given for one is checked', () => {
   const form = completeForm()
-  form.handymanName = 'H2'
-  assert.deepEqual(problemsOn('passengers', form), { handymanName: `Handyman: ${MESSAGES.personName}` })
-  form.handymanName = 'D’Souza'
+  form.handyman = { ...emptyPerson(), age: '40' }
+  assert.deepEqual(problemsOn('passengers', form), {
+    'handyman.firstName': "Enter the handyman's first name, or clear the handyman's other answers.",
+    'handyman.lastName': "Enter the handyman's last name.",
+    'handyman.gender': 'Handyman: Choose the gender.',
+  })
+  assert.equal(toDetails(form, DATES), null)
+  form.handyman = person('Joseph D’Souza', '40', 'OTHER')
   assert.deepEqual(problemsOn('passengers', form), {})
-  assert.equal(toDetails(form, DATES)?.handymanName, "D'Souza")
+  assert.deepEqual(toDetails(form, DATES)?.handyman, {
+    firstName: 'Joseph',
+    lastName: "D'Souza",
+    age: 40,
+    gender: 'OTHER',
+  })
 })
 
 test('names with curly apostrophes are sent with straight ones', () => {
   const form = completeForm()
-  form.leaderName = 'Anita D’Souza'
-  form.passengerNames = ['Anita D’Souza', 'Joseph D‘Souza']
+  form.leaderName = { firstName: 'Anita', lastName: 'D’Souza' }
+  form.passengers = [person('Anita D’Souza'), person('Joseph D‘Souza')]
   const details = toDetails(form, DATES)
   assert.ok(details)
-  assert.equal(details.leaderName, "Anita D'Souza")
-  assert.deepEqual(details.passengerNames, ["Anita D'Souza", "Joseph D'Souza"])
+  assert.equal(details.leaderLastName, "D'Souza")
+  assert.deepEqual(
+    details.passengers.map((passenger) => passenger.lastName),
+    ["D'Souza", "D'Souza"],
+  )
 })
 
 test('a warning about seats is listed in page order, after the passenger list', () => {
   const form = completeForm()
-  form.passengerNames = ['Fake Passenger']
+  form.passengers = [person('Fake Passenger')]
   const problems = stepProblems('passengers', form, [{ field: 'seats', message: 'full' }], DATES)
   assert.deepEqual(
     problems.map((problem) => problem.field),
-    ['passengerNames.0', 'seats'],
+    ['passengers.0.firstName', 'seats'],
   )
 })
 
 test('when passenger rows move, what was known about the moved rows is forgotten', () => {
-  const fields = ['leaderName', 'passengerNames.0', 'passengerNames.1', 'passengerNames.2', 'passengerNames.10', 'handymanName']
-  assert.deepEqual(withoutRowsFrom(fields, 1), ['leaderName', 'passengerNames.0', 'handymanName'])
-  assert.deepEqual(withoutRowsFrom(new Set(fields), 0), ['leaderName', 'handymanName'])
+  const fields = ['leaderName.firstName', 'passengers.0.firstName', 'passengers.1.age', 'passengers.2.gender', 'passengers.10.lastName', 'handyman.firstName']
+  assert.deepEqual(withoutRowsFrom(fields, 1), ['leaderName.firstName', 'passengers.0.firstName', 'handyman.firstName'])
+  assert.deepEqual(withoutRowsFrom(new Set(fields), 0), ['leaderName.firstName', 'handyman.firstName'])
   assert.deepEqual(withoutRowsFrom(fields, 11), fields)
-  assert.deepEqual(withoutRowsFrom(['passengerNames.x', 'passengerNames'], 0), ['passengerNames.x', 'passengerNames'])
+  assert.deepEqual(withoutRowsFrom(['passengers.x.firstName', 'passengers'], 0), ['passengers.x.firstName', 'passengers'])
+})
+
+test('a first and last name are saved apart', () => {
+  assert.deepEqual(toSavedName({ firstName: ' Ananya ', lastName: ' Kumari  Das ' }), {
+    firstName: 'Ananya',
+    lastName: 'Kumari Das',
+  })
+  assert.equal(displayName('Ananya', 'Kumari Das'), 'Ananya Kumari Das')
+  assert.equal(displayName('Ananya', null), 'Ananya')
+})
+
+test('names come back from a saved draft in the boxes they were typed in', () => {
+  const form = completeForm()
+  form.leaderName = { firstName: 'Ananya', lastName: 'Kumari Das' }
+  form.passengers = [{ ...person(''), name: form.leaderName }]
+  form.vehicle.ownerName = { firstName: 'Purbanchal Bus Service Pvt.', lastName: 'Ltd.' }
+  const details = toDetails(form, DATES)
+  assert.ok(details)
+  for (const merged of ['leaderName', 'passengerNames', 'handymanName']) assert.ok(!(merged in details), merged)
+  assert.ok(!('ownerName' in details.vehicle))
+  assert.ok(!('name' in details.driver))
+  const loaded = formFromDetails(details)
+  assert.deepEqual(loaded.leaderName, form.leaderName)
+  assert.deepEqual(loaded.passengers[0]?.name, form.leaderName)
+  assert.deepEqual(loaded.vehicle.ownerName, form.vehicle.ownerName)
+})
+
+test('each box of a name is checked, with its own length limit', () => {
+  const form = completeForm()
+  form.driver.name = { firstName: 'Fake', lastName: 'Dr1ver' }
+  assert.deepEqual(problemsOn('driver', form), { 'driver.name.lastName': MESSAGES.lastName })
+  form.driver.name = { firstName: '', lastName: 'Driver' }
+  assert.deepEqual(problemsOn('driver', form), { 'driver.name.firstName': "Enter the driver's first name." })
+  form.driver.name = { firstName: 'Fake', lastName: ' ' }
+  assert.deepEqual(problemsOn('driver', form), { 'driver.name.lastName': "Enter the driver's last name." })
+  assert.equal(toDetails(form, DATES), null)
+  form.driver.name = { firstName: 'a'.repeat(80), lastName: 'b'.repeat(81) }
+  assert.deepEqual(problemsOn('driver', form), { 'driver.name.lastName': MESSAGES.nameTooLong })
+})
+
+test('the leader, owner and passengers need a last name too', () => {
+  const form = completeForm()
+  form.leaderName.lastName = ''
+  form.vehicle.ownerName.lastName = ''
+  form.passengers = [person('Fake Leader'), person('Single')]
+  assert.equal(problemsOn('trip', form)['leaderName.lastName'], "Enter the group leader's last name.")
+  assert.equal(problemsOn('vehicle', form)['vehicle.ownerName.lastName'], "Enter the owner's last name.")
+  assert.equal(problemsOn('passengers', form)['passengers.1.lastName'], 'Enter a last name for passenger 2.')
+})
+
+test('a draft saved without a last name loads, and is asked for it', () => {
+  const details = toDetails(completeForm(), DATES)
+  assert.ok(details)
+  const loaded = formFromDetails({ ...details, driver: { ...details.driver, lastName: null } })
+  assert.deepEqual(problemsOn('driver', loaded), { 'driver.name.lastName': "Enter the driver's last name." })
+})
+
+test('every passenger needs a whole age from 0 to 120 and a gender', () => {
+  for (const age of ['0', '120']) {
+    const form = completeForm()
+    form.passengers = [person('Fake Leader', age)]
+    assert.deepEqual(problemsOn('passengers', form), {}, age)
+  }
+  for (const age of ['-1', '121', '7.5', 'ten']) {
+    const form = completeForm()
+    form.passengers = [person('Fake Leader', age)]
+    assert.deepEqual(problemsOn('passengers', form), { 'passengers.0.age': `Passenger 1: ${MESSAGES.age}` }, age)
+    assert.equal(toDetails(form, DATES), null)
+  }
+})
+
+test('people saved before ages and genders were asked for load, and are asked for them', () => {
+  const form = completeForm()
+  form.handyman = person('Fake Helper')
+  const details = toDetails(form, DATES)
+  assert.ok(details?.handyman)
+  assert.deepEqual(toDetails(formFromDetails(details), DATES), details)
+  const loaded = formFromDetails({
+    ...details,
+    passengers: details.passengers.map((passenger) => ({ ...passenger, age: null, gender: null })),
+    handyman: { ...details.handyman, age: null, gender: null },
+  })
+  assert.deepEqual(Object.keys(problemsOn('passengers', loaded)), [
+    'passengers.0.age',
+    'passengers.0.gender',
+    'passengers.1.age',
+    'passengers.1.gender',
+    'handyman.age',
+    'handyman.gender',
+  ])
 })
 
 test('days are shown as written and timestamps in Indian time', () => {

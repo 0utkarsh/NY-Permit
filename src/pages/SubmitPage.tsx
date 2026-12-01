@@ -15,9 +15,11 @@ import { SubmitDeclaration } from '../components/SubmitDeclaration.tsx'
 import { SubmitProgress } from '../components/SubmitProgress.tsx'
 import { SubmitSummary } from '../components/SubmitSummary.tsx'
 import { useApplication } from '../components/useApplication.ts'
+import { attemptsMessage, canSubmit } from '../domain/changes.ts'
 import type { FieldError } from '../domain/form.ts'
+import { displayName } from '../domain/names.ts'
 import { otpProblems, type OtpField } from '../domain/otps.ts'
-import { clauseOf, readableMessage, stepsFor } from '../domain/serverRules.ts'
+import { clauseOf, failureKey, readableMessage, stepsFor } from '../domain/serverRules.ts'
 import { FIELD_LIMITS, normaliseText } from '../domain/validation.ts'
 import { Icon } from './apply/Icon.tsx'
 import { STEP_TITLES } from './apply/steps.ts'
@@ -54,7 +56,7 @@ function RuleFailures({ applicationId, failures }: { applicationId: string; fail
       <p>No OTP was sent. Fix each problem, then come back and check again.</p>
       <ul className="mt-3 space-y-2">
         {failures.map((failure) => (
-          <li key={`${failure.code} ${readableMessage(failure)}`} className="rounded-lg bg-white px-4 py-3 ring-1 ring-red-200">
+          <li key={failureKey(failure)} className="rounded-lg bg-white px-4 py-3 ring-1 ring-red-200">
             <p className="font-medium">
               {readableMessage(failure)}
               {clauseOf(failure) !== null && <span className="text-sm font-normal"> (SOP {clauseOf(failure)})</span>}
@@ -127,6 +129,8 @@ function SubmitForm({ application }: { application: Application }) {
   }, [sendCount])
 
   const { applicationId } = application
+  const resubmitting = application.status === 'REJECTED'
+  const attempts = resubmitting ? attemptsMessage(application.resubmissionsLeft) : null
   const toUpload = application.requiredDocuments.filter(
     (type) => !application.documents.some((document) => document.documentType === type),
   ).length
@@ -193,7 +197,7 @@ function SubmitForm({ application }: { application: Application }) {
   }
 
   const backToDraft = (
-    <Link className="btn btn-secondary" to={`/applications/${applicationId}/edit`}>
+    <Link className="btn btn-secondary" to={`/applications/${applicationId}/edit`} state={{ step: 'review' }}>
       <Icon name="chevronLeft" />
       Back<span className="sr-only"> to the application</span>
     </Link>
@@ -289,7 +293,12 @@ function SubmitForm({ application }: { application: Application }) {
           <Icon name="alert" className="mt-0.5 text-amber-700" />
           <span>
             Officials review your application and the decision appears on its status page.{' '}
-            <strong>Once an official starts reviewing it, it can no longer be changed.</strong>
+            <strong>
+              {resubmitting
+                ? 'Once you submit it again, it can no longer be changed, only withdrawn.'
+                : 'Once an official starts reviewing it, it can no longer be changed.'}
+            </strong>
+            {attempts !== null && ` ${attempts}`}
           </span>
         </p>
         <Card title="One-time passwords">
@@ -310,7 +319,9 @@ function SubmitForm({ application }: { application: Application }) {
                 }}
               />
             </OtpGroup>
-            <OtpGroup person="Vehicle owner" subtitle={owner?.ownerName ?? 'Owner of the vehicle'}>
+            <OtpGroup person="Vehicle owner" subtitle={
+                owner === undefined ? 'Owner of the vehicle' : displayName(owner.ownerFirstName, owner.ownerLastName)
+              }>
               {/* Not one-time-code: the phone would offer the applicant's own code here. */}
               <TextField
                 name="ownerOtp"
@@ -344,7 +355,7 @@ function SubmitForm({ application }: { application: Application }) {
       <ActionBar>
         {backToDraft}
         <button type="submit" className="btn btn-primary action-main" disabled={busy}>
-          Submit application
+          {resubmitting ? 'Submit again' : 'Submit application'}
         </button>
       </ActionBar>
     </form>
@@ -362,7 +373,7 @@ export function SubmitPage() {
       />
       <ResourceView resource={resource} onRetry={reload}>
         {(application) =>
-          application.status === 'DRAFT' ? (
+          canSubmit(application) ? (
             <SubmitForm application={application} />
           ) : (
             <Navigate to={`/applications/${application.applicationId}`} replace />

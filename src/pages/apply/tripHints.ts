@@ -3,12 +3,19 @@ import { unusableNoticeTime } from '../../domain/checks.ts'
 import { driveTierOf, type DriveTier } from '../../domain/driveTime.ts'
 import type { FormState } from '../../domain/form.ts'
 import { istDayAndTime } from '../../domain/format.ts'
+import { fullName } from '../../domain/names.ts'
 
-export function departureHint(travelDate: string, limits: PicnicLimits | null): string | undefined {
+/** After a rejection (`resubmitting`) the notice period no longer applies. */
+export function departureHint(
+  travelDate: string,
+  limits: PicnicLimits | null,
+  resubmitting: boolean,
+): string | undefined {
   if (limits === null) return undefined
   const floor = `${limits.earliestDepartureTime} or later.`
   const notice = istDayAndTime(limits.earliestDepartureAt)
   const noticeApplies =
+    !resubmitting &&
     notice !== null &&
     notice.day === travelDate &&
     notice.time > limits.earliestDepartureTime &&
@@ -37,6 +44,6 @@ export function isBlank(form: FormState): boolean {
     form.destinationDistrict,
     form.vehicle.registrationNo,
     form.vehicle.seatingCapacity,
-    form.driver.name,
+    fullName(form.driver.name),
   ].every((value) => value.trim() === '')
 }

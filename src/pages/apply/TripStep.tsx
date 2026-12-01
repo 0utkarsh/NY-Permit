@@ -1,6 +1,7 @@
 import type { PicnicPlace } from '../../api/types.ts'
 import { fieldId } from '../../components/fieldId.ts'
 import { FieldMessage, TextAreaField, TextField } from '../../components/fields.tsx'
+import { NameFields } from '../../components/NameFields.tsx'
 import {
   DEFAULT_DRIVE_BOUNDARIES,
   driveTierChoices,
@@ -22,7 +23,7 @@ import { departureHint } from './tripHints.ts'
 
 type TripKey = Exclude<
   keyof FormState,
-  'vehicle' | 'challans' | 'driver' | 'passengerNames' | 'startLocation' | 'spotLocation'
+  'leaderName' | 'vehicle' | 'challans' | 'driver' | 'passengers' | 'handyman' | 'startLocation' | 'spotLocation'
 >
 
 const PINS = { startPoint: 'startLocation', spot: 'spotLocation' } as const
@@ -80,7 +81,7 @@ function DriveTime({ form, errorFor, onChange, limits }: StepProps) {
 }
 
 export function TripStep(props: StepProps) {
-  const { form, errorFor, onChange, limits } = props
+  const { form, errorFor, onChange, limits, lastDate } = props
   const bind = (key: TripKey) => ({
     name: key,
     value: form[key],
@@ -122,12 +123,15 @@ export function TripStep(props: StepProps) {
         icon="user"
         intro="They travel as a passenger too, and are listed first on the passengers step."
       >
-        <TextField
-          {...bind('leaderName')}
-          label="Group leader's name"
-          autoCapitalize="words"
-          spellCheck={false}
+        <NameFields
+          name="leaderName"
+          legend="Enter the group leader's name"
           maxLength={FIELD_LIMITS.personName.max}
+          value={form.leaderName}
+          errorFor={errorFor}
+          onChange={(leaderName) => {
+            onChange((current) => ({ ...current, leaderName }))
+          }}
         />
       </StepSection>
 
@@ -138,12 +142,17 @@ export function TripStep(props: StepProps) {
             type="date"
             label="Travel date"
             max={latestTravelDate}
-            {...(current === null
-              ? {}
-              : {
-                  min: current.earliestTravelDate,
-                  hint: `If you apply now, you can choose from ${formatDay(current.earliestTravelDate)} to ${formatDay(latestTravelDate)}.`,
-                })}
+            {...(lastDate !== null
+              ? {
+                  min: lastDate,
+                  hint: `Keep ${formatDay(lastDate)} or choose a later date${current === null ? '' : `, up to ${formatDay(latestTravelDate)}`}. Once a later date is saved, it cannot be moved back.`,
+                }
+              : current === null
+                ? {}
+                : {
+                    min: current.earliestTravelDate,
+                    hint: `If you apply now, you can choose from ${formatDay(current.earliestTravelDate)} to ${formatDay(latestTravelDate)}.`,
+                  })}
           />
         </div>
         <div aria-live="polite">
@@ -167,7 +176,7 @@ export function TripStep(props: StepProps) {
             {...bind('departureTime')}
             type="time"
             label="Departure time (IST)"
-            hint={departureHint(form.travelDate, current)}
+            hint={departureHint(form.travelDate, current, lastDate !== null)}
           />
           <TextField
             {...bind('returnTime')}

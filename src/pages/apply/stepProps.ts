@@ -9,4 +9,6 @@ export interface StepProps {
   onRowsMoved: (from: number) => void
   /** The server's limits, for hints and choices. */
   limits: Limits
+  /** The last saved travel date of a rejected application, which can only move later. Null otherwise. */
+  lastDate: string | null
 }
